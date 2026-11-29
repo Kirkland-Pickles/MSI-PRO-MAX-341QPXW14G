@@ -43,6 +43,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_TAG_CREATED: ${{ github.event.created }}
         run: |
           $tag = $env:GITHUB_REF_NAME
           $exe = 'dist/win-x64/MonitorControl.exe'
@@ -51,5 +52,10 @@ jobs:
               gh release create $tag $exe --verify-tag --generate-notes
           } elseif ($assets -notcontains 'MonitorControl.exe') {
               gh release upload $tag $exe
+          } elseif ($env:RELEASE_TAG_CREATED -eq 'false') {
+              $tagCommit = gh api "repos/$env:GH_REPO/commits/tags/$tag" --jq '.sha'
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              if ($tagCommit -ne (git rev-parse HEAD)) { throw "Tag $tag moved during the build." }
+              gh release upload $tag $exe --clobber
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

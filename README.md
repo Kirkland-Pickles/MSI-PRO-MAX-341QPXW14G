@@ -44,3 +44,5 @@ I used [msi-monitor-ctrl](https://github.com/kdar/msi-monitor-ctrl) as a referen
 ## License - [Zero-Clause BSD](LICENSE).
 
 Open Monitor Control is an independent project with no affiliation with MSI.
+
+The monitor gallery uses MSI product photos. The Zero-Clause BSD license covers the project code.

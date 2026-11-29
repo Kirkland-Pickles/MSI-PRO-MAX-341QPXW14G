@@ -24,7 +24,7 @@
   <ItemGroup Condition="'$(ReleaseWorkerArchive)' != ''">
     <EmbeddedResource Include="$(ReleaseWorkerArchive)" LogicalName="MonitorControl.Worker.zip" />
   </ItemGroup>
-  <ItemGroup Condition="'$(IncludePlaceholderImages)' == 'true'">
-    <EmbeddedResource Include="../local/monitor-images/gallery-1.png;../local/monitor-images/gallery-3.png;../local/monitor-images/gallery-4.png;../local/monitor-images/store-6.png;../local/monitor-images/store-10.png;../local/monitor-images/store-11.png" LogicalName="MonitorControl.Gallery.%(Filename)%(Extension)" />
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/MonitorPhotos/gallery-1.png;Assets/MonitorPhotos/gallery-3.png;Assets/MonitorPhotos/gallery-4.png;Assets/MonitorPhotos/store-6.png;Assets/MonitorPhotos/store-10.png;Assets/MonitorPhotos/store-11.png" LogicalName="MonitorControl.Gallery.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
