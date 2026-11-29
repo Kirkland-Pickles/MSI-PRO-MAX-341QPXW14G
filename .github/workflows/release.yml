@@ -1,0 +1,55 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.404'
+          skip-lts-prepass: true
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+
+      - name: Build the standalone EXE
+        shell: pwsh
+        run: ./build-release.ps1
+
+      - name: Upload the review build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: MonitorControl-win-x64
+          path: dist/win-x64/MonitorControl.exe
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Publish the GitHub release
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $exe = 'dist/win-x64/MonitorControl.exe'
+          $assets = gh release view $tag --json assets --jq '.assets[].name' 2>$null
+          if ($LASTEXITCODE -ne 0) {
+              gh release create $tag $exe --verify-tag --generate-notes
+          } elseif ($assets -notcontains 'MonitorControl.exe') {
+              gh release upload $tag $exe
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

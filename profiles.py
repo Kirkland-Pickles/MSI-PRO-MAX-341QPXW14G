@@ -1,0 +1,146 @@
+import json
+import time
+
+from advanced import HDR_PRESETS, SDR_PRESETS, picture_mode_directory, preset_defaults
+from controls import decode, require_target_display, write_report
+from msi_usb import CATALOG, feature_exchange, query, settings_report
+
+
+MODE_FIELDS = (
+    "TimerOnOff", "TimerShowOn", "ImageEnhancement", "Brightness", "Contrast", "Sharpness",
+    "ColorTemp", "ColorTempCusR", "ColorTempCusG", "ColorTempCusB", "LowBlueLightOnOff", "Gamma",
+    "RefreshRateOnOff", "RefreshRateShowOn", "ColorWeaknessSetting", "ColorWeaknessProtanopia",
+    "ColorWeaknessDeuteranopia", "ColorWeaknessTritanopia", "StandardGuides", "GoldenRatio",
+    "PhotographyGrids", "LayoutGrids", "Saturation", "Hue", "SixAxisCusR", "SixAxisCusG",
+    "SixAxisCusB", "SixAxisCusC", "SixAxisCusM", "SixAxisCusY", "SDRBrightness", "MColor",
+    "CornerUniformity", "AICareOnOff", "AICareActMode", "AICareWoAOnOff", "AICareWoATimeSetting",
+    "AICareLockonLeaveOnOff", "AICareLockonLeaveTimeSetting", "AICareAdaptiveDimOnOff",
+    "AIBrightnessOnOff", "AIBrightnessCustomize", "AIVisionOnOff", "AILightSensorOnOff",
+    "StaticScreenDetectionOnOff", "StaticScreenDetectionStartingIn", "StaticScreenDetectionTimeRequired",
+    "StaticScreenDetectionReducingLevel", "MultiIconDetectionOnOff", "MultiIconDetectionReducingLevel",
+    "MultiLogoDetectionOnOff", "MultiLogoDetectionReducingLevel", "TaskbarDetectionOnOff",
+    "TaskbarDetectionReducingLevel", "BoundaryDetectionOnOff", "BoundaryDetectionReducingLevel",
+    "VSplitDetectionOnOff", "VSplitterReducingLevel", "AutoDimControlOnOff", "AutoDimStartingSpeed",
+    "AutoDimReducingSpeed", "AutoDimReducingLevel", "PixelShift", "ProtectNotice",
+)
+PICTURE_MODES = {"CreatorMode": tuple(SDR_PRESETS), "HDRMode": tuple(HDR_PRESETS)}
+CREATOR_SLOTS = (0, 1, 7, 8, 9, 10, 11, 12, 13, 14)
+
+
+def mode_field(handle):
+    status = query(handle, CATALOG["HDR"].encode("ascii"))
+    if status not in ("000", "001"):
+        raise OSError("The monitor did not report an SDR or HDR signal.")
+    return "HDRMode" if status == "001" else "CreatorMode"
+
+
+def capture_mode(handle):
+    require_target_display()
+    field = mode_field(handle)
+    values = decode(settings_report(handle))
+    profile = mode_profile(field, values)
+    mode_parts(profile)
+    return profile
+
+
+def mode_profile(field, values):
+    profile = dict(format="monitor-mode-v1", mode={field: values[field]},
+                   settings={key: values[key] for key in MODE_FIELDS
+                             if values[key] is not None and 0 <= values[key] <= 206})
+    return profile
+
+
+def mode_parts(profile):
+    if not isinstance(profile, dict) or profile.get("format") != "monitor-mode-v1":
+        raise ValueError("Expected a saved monitor mode.")
+    part = profile.get("mode")
+    if not isinstance(part, dict) or len(part) != 1:
+        raise ValueError("The profile requires one SDR or HDR mode selector.")
+    (field, mode), = part.items()
+    if type(mode) is not int or not 0 <= mode < len(PICTURE_MODES.get(field, ())):
+        raise ValueError("Unsupported monitor mode in profile.")
+    values = profile.get("settings")
+    if not isinstance(values, dict) or not values:
+        raise ValueError("The profile has no saved monitor settings.")
+    for key, value in values.items():
+        if key not in MODE_FIELDS or type(value) is not int or not 0 <= value <= 206:
+            raise ValueError(f"Invalid saved value for {key}.")
+    return field, mode, values
+
+
+def apply_mode(handle, profile):
+    field, mode, values = mode_parts(profile)
+    require_target_display()
+    if mode_field(handle) != field:
+        raise ValueError("The saved profile requires a different SDR or HDR signal.")
+    return apply_mode_values(handle, field, mode, values, settings_report(handle))
+
+
+def select_picture_mode(handle, selection):
+    if not isinstance(selection, dict) or len(selection) != 1:
+        raise ValueError("Choose one picture mode.")
+    (field, mode), = selection.items()
+    names = PICTURE_MODES.get(field, ())
+    if type(mode) is not int or not 0 <= mode < len(names) or field == "CreatorMode" and mode not in CREATOR_SLOTS:
+        raise ValueError("Unsupported picture mode.")
+    require_target_display()
+    if mode_field(handle) != field:
+        raise ValueError("The input signal changed. Refresh to see the available picture modes.")
+    before = settings_report(handle)
+    current = decode(before)
+    active = current[field]
+    if active == mode:
+        return current
+    if active is None or not 0 <= active < len(names):
+        raise OSError("The monitor did not report its current picture mode.")
+
+    directory = picture_mode_directory()
+    destination = directory / f"{field}-{mode}.json"
+    try:
+        stored_field, stored_mode, values = mode_parts(json.loads(destination.read_text(encoding="utf-8")))
+        if (stored_field, stored_mode) != (field, mode):
+            raise ValueError("The local picture preset is stored under a different mode.")
+    except FileNotFoundError:
+        values = {key: value for key, value in preset_defaults(names[mode]).items() if key != field}
+
+    profile = mode_profile(field, current)
+    if profile["settings"]:
+        directory.mkdir(parents=True, exist_ok=True)
+        previous = directory / f"{field}-{active}.json"
+        temporary = previous.with_suffix(".tmp")
+        temporary.write_text(json.dumps(profile, indent=2), encoding="utf-8")
+        temporary.replace(previous)
+    return apply_mode_values(handle, field, mode, values, before)
+
+
+def apply_mode_values(handle, field, mode, values, before):
+    current = decode(before)
+    if current[field] == mode and all(current[key] == value for key, value in values.items()):
+        return current
+    if current[field] != mode:
+        time.sleep(0.2)
+        feature_exchange(handle, write_report(before, {field: mode}))
+        if field == "HDRMode":
+            time.sleep(6.5)
+        before = settings_report(handle)
+        current = decode(before)
+        if current[field] != mode:
+            raise OSError("The monitor did not confirm the target picture mode.")
+
+    requested = {key: values[key] for key in MODE_FIELDS if key in values and
+                 (field != "HDRMode" or key not in ("Contrast", "ColorTemp",
+                                                   "ColorTempCusR", "ColorTempCusG", "ColorTempCusB")
+                  or current["Contrast" if key == "Contrast" else "ColorTemp"] is not None)}
+    if not requested:
+        return current
+    time.sleep(0.2)
+    feature_exchange(handle, write_report(before, requested))
+    time.sleep(0.4)
+    for _ in range(5):
+        actual = decode(settings_report(handle))
+        if actual[field] == mode and all(actual[key] == value for key, value in requested.items()):
+            return actual
+        time.sleep(0.2)
+    differences = [key for key, value in requested.items() if actual[key] != value]
+    raise OSError("Monitor mode changed, but the saved profile did not fully read back: " +
+                  ", ".join(differences or [field]))

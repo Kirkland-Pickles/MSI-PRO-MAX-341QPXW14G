@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>tray.ico</ApplicationIcon>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>0.1.0</Version>
+    <Product>Open Monitor Control</Product>
+    <AssemblyTitle>Open Monitor Control</AssemblyTitle>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Drawing" />
+    <Using Remove="System.Windows.Forms" />
+    <Resource Include="tray.ico;tray-light.ico" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ReleaseWorkerArchive)' == ''">
+    <None Include="../controls.py;../msi_usb.py;../profiles.py;../advanced.py;../firmware.py;../protocol-fields.json;../protocol-queries.json;../protocol-behaviors.json"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="bridge.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ReleaseWorkerArchive)' != ''">
+    <EmbeddedResource Include="$(ReleaseWorkerArchive)" LogicalName="MonitorControl.Worker.zip" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(IncludePlaceholderImages)' == 'true'">
+    <EmbeddedResource Include="../local/monitor-images/gallery-1.png;../local/monitor-images/gallery-3.png;../local/monitor-images/gallery-4.png;../local/monitor-images/store-6.png;../local/monitor-images/store-10.png;../local/monitor-images/store-11.png" LogicalName="MonitorControl.Gallery.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
