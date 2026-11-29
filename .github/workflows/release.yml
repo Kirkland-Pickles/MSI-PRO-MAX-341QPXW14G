@@ -26,7 +26,7 @@ jobs:
 
       - name: Build the standalone EXE
         shell: pwsh
-        run: ./build-release.ps1
+        run: ./build-release.ps1 -DotNet (Join-Path $env:DOTNET_ROOT 'dotnet.exe')
 
       - name: Upload the review build
         if: github.event_name == 'workflow_dispatch'

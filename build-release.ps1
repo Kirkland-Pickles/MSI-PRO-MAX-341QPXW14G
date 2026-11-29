@@ -2,7 +2,11 @@ param([string]$DotNet = 'dotnet.exe', [switch]$IncludePlaceholderImages, [string
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$dotnetPath = (Get-Command $DotNet -CommandType Application).Source
+$dotnetPath = Get-Command -Name $DotNet -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1 -ExpandProperty Source
+if (!$dotnetPath -or !(Test-Path -LiteralPath $dotnetPath -PathType Leaf)) {
+    throw "Could not find the .NET SDK executable: $DotNet"
+}
 $dotnetDirectory = Split-Path -Parent $dotnetPath
 $cache = Join-Path $root 'build/release-cache'
 $output = if ($OutputDirectory -and [IO.Path]::IsPathRooted($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) }
