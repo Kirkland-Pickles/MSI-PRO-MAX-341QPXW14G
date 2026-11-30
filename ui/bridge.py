@@ -2,9 +2,9 @@ import json
 import sys
 
 from advanced import apply_hdr_curve, curve_state
-from controls import LIMITS, apply, availability, decode, open_monitor, routing, run_action, settings_report
+from controls import LIMITS, apply, availability, decode, open_monitor, require_target_display, routing, run_action, settings_report
 from msi_usb import CATALOG, MonitorConnectionError, behavior_report, query
-from profiles import apply_mode, capture_mode, select_picture_mode
+from profiles import apply_mode, mode_field, picture_profiles, select_picture_mode
 
 
 def execute(request):
@@ -13,7 +13,7 @@ def execute(request):
     picture = request.get("pictureMode")
     curve = request.get("hdrCurve")
     action = request.get("monitorAction")
-    profile = None
+    profiles = None
     version = None
     hdr = None
     flags = None
@@ -32,9 +32,12 @@ def execute(request):
         elif mode is not None:
             settings = apply_mode(handle, mode)
             hdr = "HDRMode" in mode["mode"]
-        elif request.get("captureMode"):
-            profile = capture_mode(handle)
+        elif request.get("readProfiles"):
+            require_target_display()
+            field = mode_field(handle)
+            hdr = field == "HDRMode"
             settings = decode(settings_report(handle))
+            profiles = picture_profiles(field, settings)
         elif changes is None and route is None and routes is None:
             settings = decode(settings_report(handle))
             try:
@@ -62,7 +65,7 @@ def execute(request):
     except (KeyError, ValueError):
         assignments = None
     return dict(values=settings, limits=LIMITS, routes=assignments, firmware=version,
-                availability=flags, profile=profile, hdr=hdr, curve=curve_state(settings, hdr))
+                availability=flags, profiles=profiles, hdr=hdr, curve=curve_state(settings, hdr))
 
 
 def respond(line):

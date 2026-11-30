@@ -24,7 +24,7 @@ MODE_FIELDS = (
     "AutoDimReducingSpeed", "AutoDimReducingLevel", "PixelShift", "ProtectNotice",
 )
 PICTURE_MODES = {"CreatorMode": tuple(SDR_PRESETS), "HDRMode": tuple(HDR_PRESETS)}
-CREATOR_SLOTS = (0, 1, 7, 8, 9, 10, 11, 12, 13, 14)
+CREATOR_SLOTS = (0, 1, 8, 9, 10, 11, 12, 13, 14, 7)
 
 
 def mode_field(handle):
@@ -43,10 +43,44 @@ def capture_mode(handle):
     return profile
 
 
+def picture_profiles(field, current):
+    active = mode_profile(field, current)
+    _, active_slot, _ = mode_parts(active)
+    result = []
+    for selector, slots in (("CreatorMode", CREATOR_SLOTS), ("HDRMode", range(len(HDR_PRESETS)))):
+        for slot in slots:
+            if selector == field and slot == active_slot:
+                result.append(dict(profile=active, source="current"))
+                continue
+            try:
+                saved = saved_picture_profile(selector, slot)
+            except (OSError, ValueError):
+                result.append(dict(profile=mode_profile(selector, {selector: slot}), source="unavailable"))
+                continue
+            if saved is not None:
+                result.append(dict(profile=saved, source="saved"))
+                continue
+            defaults = preset_defaults(PICTURE_MODES[selector][slot])
+            result.append(dict(profile=mode_profile(selector, defaults), source="defaults"))
+    return result
+
+
+def saved_picture_profile(field, mode):
+    destination = picture_mode_directory() / f"{field}-{mode}.json"
+    try:
+        profile = json.loads(destination.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    stored_field, stored_mode, _ = mode_parts(profile)
+    if (stored_field, stored_mode) != (field, mode):
+        raise ValueError("The local picture preset is stored under a different mode.")
+    return profile
+
+
 def mode_profile(field, values):
     profile = dict(format="monitor-mode-v1", mode={field: values[field]},
-                   settings={key: values[key] for key in MODE_FIELDS
-                             if values[key] is not None and 0 <= values[key] <= 206})
+                   settings={key: value for key in MODE_FIELDS
+                             if (value := values.get(key)) is not None and 0 <= value <= 206})
     return profile
 
 
@@ -95,13 +129,11 @@ def select_picture_mode(handle, selection):
         raise OSError("The monitor did not report its current picture mode.")
 
     directory = picture_mode_directory()
-    destination = directory / f"{field}-{mode}.json"
-    try:
-        stored_field, stored_mode, values = mode_parts(json.loads(destination.read_text(encoding="utf-8")))
-        if (stored_field, stored_mode) != (field, mode):
-            raise ValueError("The local picture preset is stored under a different mode.")
-    except FileNotFoundError:
+    saved = saved_picture_profile(field, mode)
+    if saved is None:
         values = {key: value for key, value in preset_defaults(names[mode]).items() if key != field}
+    else:
+        values = saved["settings"]
 
     profile = mode_profile(field, current)
     if profile["settings"]:

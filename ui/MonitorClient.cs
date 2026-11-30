@@ -6,19 +6,20 @@ using System.Text.Json;
 namespace MonitorControl;
 
 internal sealed record MonitorRequest(Dictionary<string, int>? Changes = null, Dictionary<string, string>? Routes = null,
-    bool CaptureMode = false, JsonElement? SavedMode = null, bool GKey = false,
+    bool ReadProfiles = false, JsonElement? SavedMode = null, bool GKey = false,
     Dictionary<string, int>? PictureMode = null, HdrCurveUpdate? HdrCurve = null, string? MonitorAction = null)
 {
-    public bool IsRefresh => Changes is null && Routes is null && !CaptureMode && SavedMode is null && !GKey &&
+    public bool IsRefresh => Changes is null && Routes is null && !ReadProfiles && SavedMode is null && !GKey &&
         PictureMode is null && HdrCurve is null && MonitorAction is null;
 }
 
 internal sealed record HdrCurveUpdate(string Kind, int[] Points);
 internal sealed record HdrCurve(string Kind, int[] Levels, int[] Limits, int[] Points);
+internal sealed record PictureProfile(JsonElement Profile, string Source);
 
 internal sealed record MonitorSnapshot(Dictionary<string, int?> Values, Dictionary<string, int[]> Limits,
     Dictionary<string, string>? Routes, Dictionary<string, int> Availability, string? Firmware, string? Error,
-    JsonElement? Profile, bool? Hdr, string? Connection, bool Pressed, HdrCurve? Curve);
+    PictureProfile[]? Profiles, bool? Hdr, string? Connection, bool Pressed, HdrCurve? Curve);
 
 internal sealed class MonitorConnectionException(string state, string message) : IOException(message)
 {

@@ -1,6 +1,4 @@
-using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -9,7 +7,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Microsoft.Win32;
 
 namespace MonitorControl;
 
@@ -22,7 +19,6 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, Action<int?>> updateEditors = new();
     private readonly Dictionary<string, (Button Link, Border Marker, Expander? Group)> navigation = new();
     private readonly Dictionary<string, string> selectedTabs = new();
-    private readonly HashSet<string> profileKeys = new();
     private readonly DispatcherTimer settle = new() { Interval = TimeSpan.FromMilliseconds(170) };
     private readonly DispatcherTimer reconnect = new() { Interval = TimeSpan.FromSeconds(4) };
     private Page page = Settings.Pages[0];
@@ -33,8 +29,6 @@ public partial class MainWindow : Window
     private bool syncing;
     private bool closeWhenSaved;
     private MonitorRequest? writing;
-    private Dictionary<string, int>? profilePreview;
-    private JsonElement? modePreview;
     private readonly Dictionary<(string Page, string Section), bool> expandedSections = new();
     private Border? layoutPreview;
     private PipLayout? renderedPipLayout;
@@ -401,7 +395,7 @@ public partial class MainWindow : Window
             bool applied = false;
             resettingMonitor = next.MonitorAction == "FactoryReset";
             Report(next.IsRefresh ? LinkedProfileSignalStatus :
-                next.CaptureMode ? "Reading the active mode…" :
+                next.ReadProfiles ? "Reading picture profiles…" :
                 next.HdrCurve is not null ? "Sending HDR curve…" :
                 next.PictureMode is not null ? "Switching picture mode…" : "Saving to monitor…");
             if (next.PictureMode is not null)
@@ -429,7 +423,10 @@ public partial class MainWindow : Window
                     previous.Curve?.Kind != snapshot.Curve?.Kind ||
                     snapshot.Curve is not null && previous.Values.GetValueOrDefault("HDRMode") != snapshot.Values.GetValueOrDefault("HDRMode") ||
                     previous.Values.Any(pair => (pair.Value is null) != (snapshot.Values.GetValueOrDefault(pair.Key) is null));
-                var pageChanged = page.Name == "Firmware" && previousFirmware != firmware ||
+                if (next.ReadProfiles)
+                    SetProfileExport(snapshot.Profiles ?? throw new InvalidOperationException("The monitor worker returned no profiles."));
+                var pageChanged = page.Name == Settings.SavedSettingsPage && next.ReadProfiles ||
+                    page.Name == "Firmware" && previousFirmware != firmware ||
                     (page.Name == Settings.InputsPage || MatchesKvm(Search.Text.Trim())) &&
                     ((previous?.Routes is null) != (snapshot.Routes is null));
                 if ((layoutChanged && page.Name != "Windows settings") || pageChanged)
@@ -437,9 +434,7 @@ public partial class MainWindow : Window
                 else
                     SyncEditors();
                 quickAccess.Refresh(layoutChanged);
-                if (next.CaptureMode && snapshot.Profile is { } captured)
-                    SaveProfile(captured);
-                else if (next.MonitorAction == "FactoryReset")
+                if (next.MonitorAction == "FactoryReset")
                 {
                     Report("Reset requested. Checking the monitor…");
                     await Task.Delay(1200);
@@ -447,7 +442,7 @@ public partial class MainWindow : Window
                         requests.Enqueue(new());
                 }
                 else
-                    Report(next.IsRefresh ? LinkedProfileSignalStatus : next.HdrCurve is not null ? "HDR curve sent to monitor" :
+                    Report(next.ReadProfiles ? "" : next.IsRefresh ? LinkedProfileSignalStatus : next.HdrCurve is not null ? "HDR curve sent to monitor" :
                         next.MonitorAction == "PanelProtect" ? "Panel Protect requested" :
                         next.MonitorAction is not null ? "Monitor action sent" : "Saved to monitor");
             }
@@ -1039,161 +1034,6 @@ public partial class MainWindow : Window
             syncKvmEditor?.Invoke();
         };
         syncKvmEditor();
-    }
-
-    private void Profiles()
-    {
-        var backup = Card("Backup and restore");
-        AddWindowsButton(backup, "Restore settings from a file", "Open backup…", LoadProfile);
-        var modeBackup = Row(backup, "Back up the current picture mode",
-            subtitle: "Save the active SDR or HDR mode and its picture settings as a file.");
-        var backupButton = ActionButton("Save backup…", () =>
-        {
-            Flush();
-            Enqueue(new(CaptureMode: true));
-        });
-        backupButton.HorizontalAlignment = HorizontalAlignment.Right;
-        Put(modeBackup, backupButton, 1);
-        if (profilePreview is { } values)
-        {
-            var preview = Card("Review backup changes");
-            if (modePreview is { } mode)
-            {
-                var selector = mode.GetProperty("mode").EnumerateObject().Single();
-                var description = Text($"{Settings.Value(selector.Name, selector.Value.GetInt32())} · {values.Count} settings", 13, "Muted");
-                description.Margin = new Thickness(18, 0, 18, 9);
-                preview.Children.Add(description);
-            }
-            foreach (var (key, value) in values.Where(pair => snapshot!.Values.GetValueOrDefault(pair.Key) != pair.Value))
-            {
-                var row = Row(preview, Settings.Label(key));
-                var previous = snapshot!.Values.GetValueOrDefault(key);
-                var range = snapshot.Limits.GetValueOrDefault(key);
-                var from = previous is int number ? Settings.Value(key, number, range) : "Unavailable";
-                var result = Text($"{from}  →  {Settings.Value(key, value, range)}", 14, "Accent");
-                result.HorizontalAlignment = HorizontalAlignment.Right;
-                Put(row, result, 1);
-            }
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(18, 8, 18, 8) };
-            actions.Children.Add(ActionButton("Restore settings", () =>
-            {
-                var selectedMode = modePreview;
-                profilePreview = null;
-                modePreview = null;
-                Flush();
-                Enqueue(selectedMode is null ? new(values) : new(SavedMode: selectedMode));
-                Render();
-            }));
-            var cancel = ActionButton("Cancel", () =>
-            {
-                profilePreview = null;
-                modePreview = null;
-                Render();
-            });
-            cancel.Margin = new Thickness(8, 0, 0, 0);
-            actions.Children.Add(cancel);
-            preview.Children.Add(actions);
-        }
-        var selectedSettings = Card("Back up selected settings", collapsible: true, expandedByDefault: false);
-        var selection = Row(selectedSettings, "Choose settings below", subtitle: "Back up only the settings you select.");
-        var saveSelection = ActionButton("Save selection…", SaveProfile);
-        saveSelection.HorizontalAlignment = HorizontalAlignment.Right;
-        Put(selection, saveSelection, 1);
-        foreach (var section in Settings.Pages.SelectMany(item => item.Sections))
-        {
-            var keys = section.Keys.Where(key => snapshot!.Values.GetValueOrDefault(key) is not null &&
-                snapshot.Availability.GetValueOrDefault(key, 1) == 1 && snapshot.Limits.ContainsKey(key)).ToArray();
-            if (keys.Length == 0)
-                continue;
-            var card = Card(section.Title, collapsible: true, expandedByDefault: false, host: selectedSettings);
-            foreach (var key in keys)
-            {
-                var entry = new CheckBox { Content = Settings.Label(key), IsChecked = profileKeys.Contains(key),
-                    Margin = new Thickness(18, 3, 18, 6) };
-                entry.Checked += (_, _) => profileKeys.Add(key);
-                entry.Unchecked += (_, _) => profileKeys.Remove(key);
-                card.Children.Add(entry);
-            }
-        }
-        RenderLinkedProfiles();
-    }
-
-    private void SaveProfile()
-    {
-        if (running || drafts.Count > 0)
-        {
-            Report("Wait for the monitor to confirm changes before saving a profile.");
-            return;
-        }
-        var values = profileKeys.Where(key => snapshot!.Values.GetValueOrDefault(key) is int value &&
-                snapshot.Availability.GetValueOrDefault(key, 1) == 1 &&
-                snapshot.Limits.TryGetValue(key, out var range) && value >= range[0] && value <= range[1])
-            .ToDictionary(key => key, key => snapshot!.Values[key]!.Value);
-        if (values.Count == 0)
-        {
-            Report("Select at least one setting to save.");
-            return;
-        }
-        SaveProfile(JsonSerializer.SerializeToElement(values));
-    }
-
-    private void SaveProfile(JsonElement profile)
-    {
-        var dialog = new SaveFileDialog { Filter = "Settings profile (*.json)|*.json", AddExtension = true };
-        if (dialog.ShowDialog(this) != true)
-            return;
-        try
-        {
-            File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(profile, new JsonSerializerOptions { WriteIndented = true }));
-            Report("Profile saved");
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            Report(error.Message, true);
-        }
-    }
-
-    private void LoadProfile()
-    {
-        var dialog = new OpenFileDialog { Filter = "Settings profile (*.json)|*.json" };
-        if (dialog.ShowDialog(this) != true)
-            return;
-        try
-        {
-            var profile = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(dialog.FileName));
-            (profilePreview, modePreview) = ParseProfile(profile);
-            Render();
-            Viewport.ScrollToTop();
-        }
-        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
-        {
-            Report(error.Message, true);
-        }
-    }
-
-    private (Dictionary<string, int> Settings, JsonElement? Mode) ParseProfile(JsonElement profile)
-    {
-        if (profile.ValueKind == JsonValueKind.Object &&
-            profile.TryGetProperty("format", out var format) && format.ValueKind == JsonValueKind.String)
-        {
-            if (format.GetString() != "monitor-mode-v1" || !profile.TryGetProperty("mode", out var mode) ||
-                mode.ValueKind != JsonValueKind.Object || mode.EnumerateObject().Count() != 1)
-                throw new JsonException("The file does not specify one supported monitor mode.");
-            var selector = mode.EnumerateObject().Single();
-            if (!Settings.PictureModes.TryGetValue(selector.Name, out var slots) ||
-                selector.Value.ValueKind != JsonValueKind.Number || !selector.Value.TryGetInt32(out int index) ||
-                index < 0 || index >= slots.Length)
-                throw new JsonException("The saved monitor mode is invalid.");
-            if (!profile.TryGetProperty("settings", out var settings) || settings.ValueKind != JsonValueKind.Object ||
-                settings.Deserialize<Dictionary<string, int>>() is not { Count: > 0 } saved)
-                throw new JsonException("The file has no saved mode settings.");
-            return (saved, profile);
-        }
-        var values = profile.Deserialize<Dictionary<string, int>>();
-        if (values is null || values.Count == 0 || values.Any(pair =>
-            snapshot is null || !snapshot.Limits.TryGetValue(pair.Key, out var limits) || pair.Value < limits[0] || pair.Value > limits[1]))
-            throw new JsonException("The profile contains an unsupported setting or value.");
-        return (values, null);
     }
 
     private StackPanel Card(string title, bool collapsible = false, bool expandedByDefault = true, Panel? host = null)
