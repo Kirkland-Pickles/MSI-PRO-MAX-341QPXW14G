@@ -380,8 +380,8 @@ public partial class MainWindow : Window
     {
         if (firmwareBusy || resettingMonitor && !request.IsRefresh)
             return;
-        if (request.Changes?.Count == 1 && requests.Count > 0 &&
-            requests.Last().Changes is { Count: 1 } last && last.ContainsKey(request.Changes.Keys.First()))
+        if (request is { PresetLabel: null, Changes.Count: 1 } && requests.Count > 0 &&
+            requests.Last() is { PresetLabel: null, Changes: { Count: 1 } last } && last.ContainsKey(request.Changes.Keys.First()))
             last[request.Changes.Keys.First()] = request.Changes.Values.First();
         else if (!request.IsRefresh || (writing?.IsRefresh != true && !requests.Any(queued => queued.IsRefresh)))
             requests.Enqueue(request);
@@ -396,6 +396,8 @@ public partial class MainWindow : Window
             resettingMonitor = next.MonitorAction == "FactoryReset";
             Report(next.IsRefresh ? LinkedProfileSignalStatus :
                 next.ReadProfiles ? "Reading picture profiles…" :
+                next.CapturePreset is not null ? "Reading current monitor settings…" :
+                next.PresetLabel is { } label ? $"Applying {label}…" :
                 next.HdrCurve is not null ? "Sending HDR curve…" :
                 next.PictureMode is not null ? "Switching picture mode…" : "Saving to monitor…");
             if (next.PictureMode is not null)
@@ -416,6 +418,8 @@ public partial class MainWindow : Window
                 firmware = snapshot.Firmware ?? firmware;
                 FirmwareInSidebar.Text = string.IsNullOrEmpty(firmware) ? "—" : firmware;
                 ShowConnection("connected");
+                if (needsReconnect)
+                    ResetLinkedProfile();
                 var layoutChanged = needsReconnect || previous is null ||
                     !previous.Availability.OrderBy(pair => pair.Key).SequenceEqual(snapshot.Availability.OrderBy(pair => pair.Key)) ||
                     previous.Hdr != snapshot.Hdr || Settings.AvailabilityInputs.Any(key =>
@@ -434,7 +438,9 @@ public partial class MainWindow : Window
                 else
                     SyncEditors();
                 quickAccess.Refresh(layoutChanged);
-                if (next.MonitorAction == "FactoryReset")
+                if (next.CapturePreset is { } capture)
+                    SaveCapturedPreset(capture, snapshot.Preset ?? throw new InvalidOperationException("The monitor worker returned no preset."));
+                else if (next.MonitorAction == "FactoryReset")
                 {
                     Report("Reset requested. Checking the monitor…");
                     await Task.Delay(1200);
@@ -443,6 +449,7 @@ public partial class MainWindow : Window
                 }
                 else
                     Report(next.ReadProfiles ? "" : next.IsRefresh ? LinkedProfileSignalStatus : next.HdrCurve is not null ? "HDR curve sent to monitor" :
+                        next.PresetLabel is { } preset ? $"Applied {preset}" :
                         next.MonitorAction == "PanelProtect" ? "Panel Protect requested" :
                         next.MonitorAction is not null ? "Monitor action sent" : "Saved to monitor");
             }
@@ -615,8 +622,7 @@ public partial class MainWindow : Window
             RenderPictureMode();
         if (page.Name == Settings.SavedSettingsPage)
         {
-            if (IsOnline)
-                Profiles();
+            Profiles();
             return;
         }
         if (page.Name == "PIP/PBP")

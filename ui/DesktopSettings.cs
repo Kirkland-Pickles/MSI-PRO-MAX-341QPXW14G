@@ -15,13 +15,24 @@ namespace MonitorControl;
 internal sealed record Shortcut(uint Modifiers, uint Key, string Caption);
 internal sealed record WindowPlacementIssue(string Message, bool NeedsElevation = false);
 internal sealed record LinkedProfile(string FileName, JsonElement Profile);
+internal sealed record NamedPreset(Guid Id, string Name, JsonElement Profile);
 internal sealed record DesktopPreferences(string GKey, Dictionary<string, Shortcut> Shortcuts, string Layout,
-    Dictionary<string, LinkedProfile>? LinkedProfiles = null)
+    Dictionary<string, LinkedProfile>? LinkedProfiles = null,
+    List<NamedPreset>? Presets = null, Dictionary<string, Guid>? PresetLinks = null)
 {
     private static readonly string Pathname = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "OpenMonitorControl", "desktop.json");
+    private static readonly string PresetPathname = Path.Combine(Path.GetDirectoryName(Pathname)!, "presets.json");
+    private sealed record PresetLibrary(List<NamedPreset> Presets, Dictionary<string, Guid> PresetLinks);
 
     public static DesktopPreferences Load()
+    {
+        var settings = ReadDesktop();
+        var library = LoadPresetLibrary(PresetPathname, settings);
+        return settings with { Presets = library.Presets, PresetLinks = library.PresetLinks };
+    }
+
+    private static DesktopPreferences ReadDesktop()
     {
         try
         {
@@ -32,30 +43,107 @@ internal sealed record DesktopPreferences(string GKey, Dictionary<string, Shortc
                     if (shortcut is null || shortcut.Key is 0 or > 254 || shortcut.Modifiers is 0 or > 15 ||
                         string.IsNullOrWhiteSpace(shortcut.Caption))
                         settings.Shortcuts.Remove(name);
-                var profiles = new Dictionary<string, LinkedProfile>(StringComparer.OrdinalIgnoreCase);
-                foreach (var (executable, profile) in settings.LinkedProfiles ?? [])
-                    if (profile is not null && !string.IsNullOrWhiteSpace(profile.FileName) && profile.Profile.ValueKind == JsonValueKind.Object)
-                        profiles[executable] = profile;
-                return settings with { GKey = settings.GKey == "Toggle refresh rate indicator" ? "Info on screen" : settings.GKey,
-                    LinkedProfiles = profiles };
+                return settings with { GKey = settings.GKey == "Toggle refresh rate indicator" ? "Info on screen" : settings.GKey };
             }
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { }
         return new("Off", new(), "Two columns");
     }
 
+    private static PresetLibrary LoadPresetLibrary(string pathname, DesktopPreferences settings)
+    {
+        PresetLibrary? saved;
+        try { saved = ReadPresetLibrary(pathname); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return new([], new(StringComparer.OrdinalIgnoreCase));
+        }
+
+        var presets = (saved?.Presets ?? settings.Presets ?? []).Where(preset => preset is not null && preset.Id != Guid.Empty &&
+            !string.IsNullOrWhiteSpace(preset.Name) && preset.Profile.ValueKind == JsonValueKind.Object)
+            .DistinctBy(preset => preset.Id).ToList();
+        var ids = presets.Select(preset => preset.Id).ToHashSet();
+        var links = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (executable, id) in saved?.PresetLinks ?? settings.PresetLinks ?? [])
+            if (!string.IsNullOrWhiteSpace(executable) && ids.Contains(id))
+                links[executable] = id;
+
+        if (saved is null)
+        {
+            MigrateProfileLinks(settings.LinkedProfiles, presets, links);
+            if (presets.Count > 0)
+            {
+                try { WriteFile(pathname, new PresetLibrary(presets, links)); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        return new(presets, links);
+    }
+
+    private static PresetLibrary? ReadPresetLibrary(string pathname)
+    {
+        try
+        {
+            var library = JsonSerializer.Deserialize<PresetLibrary>(File.ReadAllText(pathname));
+            return library is { Presets: not null, PresetLinks: not null } ? library :
+                throw new InvalidDataException("The presets file is incomplete. Its contents were kept.");
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
+        catch (JsonException error) { throw new InvalidDataException("The presets file is unreadable. Its contents were kept.", error); }
+    }
+
+    private static void MigrateProfileLinks(Dictionary<string, LinkedProfile>? previous, List<NamedPreset> presets,
+        Dictionary<string, Guid> links)
+    {
+        var migrated = new Dictionary<(string, string), Guid>();
+        foreach (var (executable, link) in previous ?? [])
+        {
+            if (links.ContainsKey(executable) || string.IsNullOrWhiteSpace(executable) || link is null ||
+                link.Profile.ValueKind != JsonValueKind.Object)
+                continue;
+            var label = Path.GetFileNameWithoutExtension(link.FileName)?.Trim();
+            if (string.IsNullOrWhiteSpace(label))
+                label = "Imported preset";
+            var key = (label, link.Profile.GetRawText());
+            if (!migrated.TryGetValue(key, out var id))
+            {
+                var name = label;
+                for (int suffix = 2; presets.Any(preset => StringComparer.OrdinalIgnoreCase.Equals(preset.Name, name)); suffix++)
+                    name = $"{label} ({suffix})";
+                id = Guid.NewGuid();
+                presets.Add(new(id, name, link.Profile));
+                migrated.Add(key, id);
+            }
+            links[executable] = id;
+        }
+    }
+
     public void Save()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Pathname)!);
-        var temporary = Pathname + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(this));
-        File.Move(temporary, Pathname, true);
+        if (Presets?.Count > 0 && !File.Exists(PresetPathname))
+            SavePresets();
+        WriteFile(Pathname, new { GKey, Shortcuts, Layout, LinkedProfiles });
+    }
+
+    public void SavePresets()
+    {
+        ReadPresetLibrary(PresetPathname);
+        WriteFile(PresetPathname, new PresetLibrary(Presets ?? [], PresetLinks ?? new(StringComparer.OrdinalIgnoreCase)));
+    }
+
+    private static void WriteFile<T>(string pathname, T value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(pathname)!);
+        var temporary = pathname + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(value));
+        File.Move(temporary, pathname, true);
     }
 }
 
 internal static class DesktopSettings
 {
     private const uint PersistAndNotify = 3;
+    private const uint QueryLimitedInformation = 0x1000;
     private const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string StartupValue = "Open Monitor Control";
     private const string PreviousStartupValue = "Productivity Intelligence Concept";
@@ -177,15 +265,18 @@ internal static class DesktopSettings
         var window = GetForegroundWindow();
         if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out var processId) == 0 || processId == Environment.ProcessId)
             return null;
-        try
-        {
-            using var process = Process.GetProcessById((int)processId);
-            return process.MainModule?.FileName;
-        }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception)
-        {
+        using var process = OpenProcess(QueryLimitedInformation, false, processId);
+        if (process.IsInvalid)
             return null;
-        }
+        var path = new StringBuilder(260);
+        uint length = (uint)path.Capacity;
+        if (QueryFullProcessImageName(process, 0, path, ref length))
+            return path.ToString();
+        if (Marshal.GetLastWin32Error() != 122)
+            return null;
+        path.EnsureCapacity(32768);
+        length = (uint)path.Capacity;
+        return QueryFullProcessImageName(process, 0, path, ref length) ? path.ToString() : null;
     }
 
     public static Task<WindowPlacementIssue?[]> ArrangeAsync(IReadOnlyList<IntPtr> windows, string layout, Forms.Screen display)
@@ -240,8 +331,7 @@ internal static class DesktopSettings
 
     private static bool IsElevatedProcess(uint owner)
     {
-        const uint queryLimitedInformation = 0x1000;
-        using var process = OpenProcess(queryLimitedInformation, false, owner);
+        using var process = OpenProcess(QueryLimitedInformation, false, owner);
         if (process.IsInvalid || !OpenProcessToken(process, 0x0008, out var token))
             return false;
         using (token)
@@ -278,6 +368,8 @@ internal static class DesktopSettings
     [DllImport("user32", SetLastError = true)] private static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("user32")] private static extern bool GetWindowRect(IntPtr window, out WindowRect bounds);
     [DllImport("kernel32")] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint processId);
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, StringBuilder path, ref uint length);
     [DllImport("advapi32")] private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
     [DllImport("advapi32")] private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int infoClass,
         out int value, int length, out int returned);

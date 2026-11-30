@@ -75,7 +75,7 @@ internal static class Settings
         ]),
         new("Shortcuts", "", "E765", [new("Navi Key", ["NaviKeyUp", "NaviKeyDown", "NavKeyLeft", "NavKeyRight"])]),
         new("Windows settings", "", "E8A7", []),
-        new(SavedSettingsPage, "Export and restore picture profiles.", "E8A5", []),
+        new(SavedSettingsPage, "Save presets, link apps and manage picture profiles.", "E8A5", []),
         new("Firmware", "", "E896", [])
     ];
 

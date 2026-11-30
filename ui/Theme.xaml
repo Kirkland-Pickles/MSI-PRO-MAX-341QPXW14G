@@ -101,6 +101,57 @@
       </Setter.Value>
     </Setter>
   </Style>
+  <Style x:Key="SettingsActionMenu" TargetType="ContextMenu">
+    <Setter Property="Background" Value="{DynamicResource PopupSurface}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource ControlStroke}"/>
+    <Setter Property="Padding" Value="4"/>
+    <Setter Property="MinWidth" Value="188"/>
+    <Setter Property="HasDropShadow" Value="True"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ContextMenu">
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
+            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="SettingsActionMenuItem" TargetType="MenuItem">
+    <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+    <Setter Property="Padding" Value="8,4"/>
+    <Setter Property="MinHeight" Value="32"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="MenuItem">
+          <Border x:Name="MenuFill" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
+            <DockPanel>
+              <ContentPresenter ContentSource="Icon" Width="24" VerticalAlignment="Center"/>
+              <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </DockPanel>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsHighlighted" Value="True">
+              <Setter TargetName="MenuFill" Property="Background" Value="{DynamicResource HoverFill}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="MenuFill" Property="Opacity" Value=".55"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="SettingsActionMenuSeparator" TargetType="Separator">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Separator">
+          <Border Height="1" Margin="4,3" Background="{DynamicResource Border}"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style x:Key="NavigationItem" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
     <Setter Property="MinHeight" Value="36"/>
     <Setter Property="Margin" Value="0,0,0,4"/>
@@ -145,7 +196,7 @@
         <ControlTemplate TargetType="TextBox">
           <Grid>
             <Border x:Name="Outline" CornerRadius="4" Background="{TemplateBinding Background}" BorderThickness="1,1,1,0"
-                    BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+                    BorderBrush="{TemplateBinding BorderBrush}">
               <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
             </Border>
             <Border x:Name="Underline" Height="1" Margin="1,0" VerticalAlignment="Bottom" IsHitTestVisible="False"

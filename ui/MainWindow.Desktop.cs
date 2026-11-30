@@ -38,7 +38,7 @@ public partial class MainWindow
         gKeyTimer.Tick += async (_, _) => await PollGKey();
         gKeyTimer.IsEnabled = preferences.GKey != "Off";
         appLinkTimer.Tick += (_, _) => CheckLinkedProfile();
-        appLinkTimer.IsEnabled = preferences.LinkedProfiles?.Count > 0;
+        appLinkTimer.IsEnabled = preferences.PresetLinks?.Count > 0;
     }
 
     private async Task PollGKey()
@@ -189,18 +189,22 @@ public partial class MainWindow
         }
     }
 
-    private bool SavePreferences(DesktopPreferences updated)
+    private bool SavePreferences(DesktopPreferences updated, bool presetsOnly = false)
     {
         try
         {
-            updated.Save();
+            if (presetsOnly)
+                updated.SavePresets();
+            else
+                updated.Save();
             preferences = updated;
-            appLinkTimer.IsEnabled = preferences.LinkedProfiles?.Count > 0;
+            appLinkTimer.IsEnabled = preferences.PresetLinks?.Count > 0;
             return true;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            Report("Windows could not save your shortcut or layout preference.", true);
+            Report(error is InvalidDataException ? error.Message :
+                presetsOnly ? "Windows could not save your presets." : "Windows could not save your app preferences.", true);
             return false;
         }
     }

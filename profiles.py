@@ -2,7 +2,7 @@ import json
 import time
 
 from advanced import HDR_PRESETS, SDR_PRESETS, picture_mode_directory, preset_defaults
-from controls import decode, require_target_display, write_report
+from controls import LIMITS, decode, require_target_display, write_report
 from msi_usb import CATALOG, feature_exchange, query, settings_report
 
 
@@ -25,6 +25,8 @@ MODE_FIELDS = (
 )
 PICTURE_MODES = {"CreatorMode": tuple(SDR_PRESETS), "HDRMode": tuple(HDR_PRESETS)}
 CREATOR_SLOTS = (0, 1, 8, 9, 10, 11, 12, 13, 14, 7)
+PRESET_FIELDS = ("DisplayHDR", *MODE_FIELDS, "AudioVolume", "AudioMute", "ScreenSize", "FlickerReduction",
+                 "DualGamutViewOnOff", "DualGamutViewLeft", "DualGamutViewRight")
 
 
 def mode_field(handle):
@@ -84,8 +86,20 @@ def mode_profile(field, values):
     return profile
 
 
+def named_preset(field, current):
+    settings = {}
+    for key in PRESET_FIELDS:
+        value = current.get(key)
+        low, high = LIMITS[key]
+        if value is not None and low <= value <= high and (key != "DisplayHDR" or field == "HDRMode"):
+            settings[key] = value
+    preset = dict(format="monitor-preset-v1", mode={field: current[field]}, settings=settings)
+    mode_parts(preset)
+    return preset
+
+
 def mode_parts(profile):
-    if not isinstance(profile, dict) or profile.get("format") != "monitor-mode-v1":
+    if not isinstance(profile, dict) or profile.get("format") not in ("monitor-mode-v1", "monitor-preset-v1"):
         raise ValueError("Expected a saved monitor mode.")
     part = profile.get("mode")
     if not isinstance(part, dict) or len(part) != 1:
@@ -96,8 +110,11 @@ def mode_parts(profile):
     values = profile.get("settings")
     if not isinstance(values, dict) or not values:
         raise ValueError("The profile has no saved monitor settings.")
+    named = profile["format"] == "monitor-preset-v1"
+    fields = PRESET_FIELDS if named else MODE_FIELDS
     for key, value in values.items():
-        if key not in MODE_FIELDS or type(value) is not int or not 0 <= value <= 206:
+        low, high = LIMITS.get(key, (0, 206)) if named else (0, 206)
+        if key not in fields or key == "DisplayHDR" and field != "HDRMode" or type(value) is not int or not low <= value <= high:
             raise ValueError(f"Invalid saved value for {key}.")
     return field, mode, values
 
@@ -107,7 +124,8 @@ def apply_mode(handle, profile):
     require_target_display()
     if mode_field(handle) != field:
         raise ValueError("The saved profile requires a different SDR or HDR signal.")
-    return apply_mode_values(handle, field, mode, values, settings_report(handle))
+    fields = PRESET_FIELDS if profile["format"] == "monitor-preset-v1" else MODE_FIELDS
+    return apply_mode_values(handle, field, mode, values, settings_report(handle), fields)
 
 
 def select_picture_mode(handle, selection):
@@ -145,7 +163,7 @@ def select_picture_mode(handle, selection):
     return apply_mode_values(handle, field, mode, values, before)
 
 
-def apply_mode_values(handle, field, mode, values, before):
+def apply_mode_values(handle, field, mode, values, before, fields=MODE_FIELDS):
     current = decode(before)
     if current[field] == mode and all(current[key] == value for key, value in values.items()):
         return current
@@ -159,7 +177,7 @@ def apply_mode_values(handle, field, mode, values, before):
         if current[field] != mode:
             raise OSError("The monitor did not confirm the target picture mode.")
 
-    requested = {key: values[key] for key in MODE_FIELDS if key in values and
+    requested = {key: values[key] for key in fields if key in values and
                  (field != "HDRMode" or key not in ("Contrast", "ColorTemp",
                                                    "ColorTempCusR", "ColorTempCusG", "ColorTempCusB")
                   or current["Contrast" if key == "Contrast" else "ColorTemp"] is not None)}

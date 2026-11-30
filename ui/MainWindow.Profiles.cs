@@ -20,7 +20,8 @@ public partial class MainWindow
 
     private void Profiles()
     {
-        ProfileGroupHeading("Profile files");
+        RenderNamedPresets();
+        ProfileGroupHeading("Profile files", 24);
         var exportButton = ActionButton("Export…", BeginProfileExport);
         exportButton.IsEnabled = IsOnline;
         ProfileCard("\uE896", "Export picture profiles", "Choose the picture modes to include in one file.", exportButton);
@@ -32,7 +33,6 @@ public partial class MainWindow
             RenderProfileExport(choices);
         if (importProfiles is { Length: > 0 } imported)
             RenderProfileImport(imported, imported[selectedImport]);
-        RenderLinkedProfiles();
     }
 
     private void ProfileGroupHeading(string title, double top = 10)
@@ -323,7 +323,7 @@ public partial class MainWindow
         if (profile.ValueKind == JsonValueKind.Object &&
             profile.TryGetProperty("format", out var format) && format.ValueKind == JsonValueKind.String)
         {
-            if (format.GetString() != "monitor-mode-v1" || !profile.TryGetProperty("mode", out var mode) ||
+            if (format.GetString() is not ("monitor-mode-v1" or "monitor-preset-v1") || !profile.TryGetProperty("mode", out var mode) ||
                 mode.ValueKind != JsonValueKind.Object || mode.EnumerateObject().Count() != 1)
                 throw new JsonException("The file does not specify one supported monitor mode.");
             var selector = mode.EnumerateObject().Single();
