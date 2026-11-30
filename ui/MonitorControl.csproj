@@ -7,7 +7,7 @@
     <ApplicationIcon>tray.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Product>Open Monitor Control</Product>
     <AssemblyTitle>Open Monitor Control</AssemblyTitle>
   </PropertyGroup>
