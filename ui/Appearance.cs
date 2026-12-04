@@ -8,6 +8,8 @@ namespace MonitorControl;
 internal static class Appearance
 {
     public static bool Dark { get; private set; } = true;
+    public static bool Contrast { get; private set; }
+    public static bool Changed => Dark == UsesLightTheme("AppsUseLightTheme") || Contrast != SystemParameters.HighContrast;
     public static string TrayIcon => UsesLightTheme("SystemUsesLightTheme") ? "tray-light.ico" : "tray.ico";
 
     private static bool UsesLightTheme(string value) =>
@@ -16,6 +18,7 @@ internal static class Appearance
 
     public static void Apply(ResourceDictionary resources)
     {
+        Contrast = SystemParameters.HighContrast;
         Dark = !UsesLightTheme("AppsUseLightTheme");
         var windowIcon = Dark ? "tray.ico" : "tray-light.ico";
         resources["MonitorIcon"] = new BitmapImage(new Uri($"pack://application:,,,/MonitorControl;component/{windowIcon}"));
@@ -55,7 +58,17 @@ internal static class Appearance
             ("NavigationSelection", "#14FFFFFF", "#10172038")
         ];
         foreach (var (name, dark, light) in palette)
-            resources[name] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(Dark ? dark : light));
+        {
+            var color = !Contrast ? (Color)ColorConverter.ConvertFromString(Dark ? dark : light) : name switch
+            {
+                "Text" or "Muted" or "Error" or "InputUnderline" or "SwitchStroke" or "SwitchThumb" or "ControlStroke" or
+                    "Border" or "CardStroke" or "SliderRail" or "ScrollThumb" or "ScrollThumbHover" => SystemColors.WindowTextColor,
+                "OnAccent" => SystemColors.HighlightTextColor,
+                "HoverFill" or "PressedFill" or "SelectionFill" or "NavigationHover" or "NavigationSelection" => SystemColors.ControlColor,
+                _ => SystemColors.WindowColor
+            };
+            UpdateBrush(resources, name, color);
+        }
         ApplyAccent(resources);
 
         var backdrop = new RadialGradientBrush
@@ -65,25 +78,26 @@ internal static class Appearance
         backdrop.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(Dark ? "#1A1D32" : "#EFF2FA"), 0));
         backdrop.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(Dark ? "#1B1E29" : "#F3F5F9"), .68));
         backdrop.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(Dark ? "#1E1F22" : "#F5F6F8"), 1));
-        resources["WindowBackdrop"] = backdrop;
+        resources["WindowBackdrop"] = Contrast ? SystemColors.WindowBrush : backdrop;
         resources["PopupTransition"] = SystemParameters.ClientAreaAnimation ? System.Windows.Controls.Primitives.PopupAnimation.Fade :
             System.Windows.Controls.Primitives.PopupAnimation.None;
     }
 
     public static void ApplyAccent(ResourceDictionary resources)
     {
-        var accent = Dark ? SystemColors.AccentColorLight2 : SystemColors.AccentColorDark1;
-        var hover = Dark ? SystemColors.AccentColorLight3 : SystemColors.AccentColor;
-        SetBrush("Accent", accent);
-        SetBrush("AccentHover", hover);
-        SetBrush("SelectionText", Color.FromArgb(85, accent.R, accent.G, accent.B));
+        var accent = Contrast ? SystemColors.HighlightColor : Dark ? SystemColors.AccentColorLight2 : SystemColors.AccentColorDark1;
+        var hover = Contrast ? SystemColors.HighlightColor : Dark ? SystemColors.AccentColorLight3 : SystemColors.AccentColor;
+        UpdateBrush(resources, "Accent", accent);
+        UpdateBrush(resources, "AccentHover", hover);
+        UpdateBrush(resources, "SelectionText", Color.FromArgb(85, accent.R, accent.G, accent.B));
 
-        void SetBrush(string name, Color color)
-        {
+    }
+
+    private static void UpdateBrush(ResourceDictionary resources, string name, Color color)
+    {
             if (resources[name] is SolidColorBrush { IsFrozen: false } existing)
                 existing.Color = color;
             else
                 resources[name] = new SolidColorBrush(color);
-        }
     }
 }

@@ -13,7 +13,8 @@ internal sealed class QuickAccess : IDisposable
     private readonly MainWindow settings;
     private readonly Window panel;
     private readonly Forms.NotifyIcon icon;
-    private readonly System.Drawing.Icon glyph;
+    private System.Drawing.Icon glyph;
+    private string iconName = Appearance.TrayIcon;
     private readonly StackPanel controls = new();
     private readonly TextBlock status = new();
     private readonly TextBlock connection = new();
@@ -158,6 +159,18 @@ internal sealed class QuickAccess : IDisposable
             controls.Children.Add(new TextBlock { Text = settings.ConnectionHelp,
                 Foreground = Resource("Muted"), Margin = new Thickness(12) });
         }
+    }
+
+    public void UpdateIcon()
+    {
+        var name = Appearance.TrayIcon;
+        if (disposed || name == iconName) return;
+        using var stream = Application.GetResourceStream(new Uri($"/MonitorControl;component/{name}", UriKind.Relative)).Stream;
+        var previous = glyph;
+        glyph = new System.Drawing.Icon(stream, 16, 16);
+        icon.Icon = glyph;
+        iconName = name;
+        previous.Dispose();
     }
 
     public void Dispose()

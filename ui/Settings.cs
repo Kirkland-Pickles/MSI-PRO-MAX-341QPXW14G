@@ -260,6 +260,8 @@ internal static class Settings
         ["ProtectNotice"] = ["Auto", "Usage 24 hrs"],
         ["PIPShowOn"] = ["Top left", "Top right", "Bottom left", "Bottom right", "Custom"],
         ["RefreshRateShowOn"] = ["Top left", "Top right", "Bottom left", "Bottom right", "Custom"],
+        ["TimerShowOn"] = ["Top left", "Top right", "Bottom left", "Bottom right", "Custom"],
+        ["AutoDimStartingSpeed"] = ["Slow", "Fast"], ["AutoDimReducingSpeed"] = ["Slow", "Fast"],
         ["TimerAdjSelection"] = ["", "Timer 1", "Timer 2", "Timer 3", "Timer 4"],
         ["HDMI2_1"] = ["PC", "Console"],
         ["PBPLayOut"] = ["1:1", "3:1", "Custom"], ["PIPSubRatio"] = ["Auto", "Full screen"],

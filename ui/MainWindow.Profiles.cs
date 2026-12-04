@@ -67,6 +67,7 @@ public partial class MainWindow
         actions.VerticalAlignment = VerticalAlignment.Center;
         Put(row, actions, 2);
         card.Children.Add(row);
+        searchAnchors[title] = row;
         PageBody.Children.Add(new Border
         {
             Child = card, Margin = new Thickness(0, 0, 0, 4), CornerRadius = new CornerRadius(6),

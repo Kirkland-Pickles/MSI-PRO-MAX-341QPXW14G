@@ -146,6 +146,12 @@ public partial class MainWindow : Window
         const int immersiveDarkMode = 20, systemBackdrop = 38, mica = 2;
         int dark = Appearance.Dark ? 1 : 0;
         DwmSetWindowAttribute(source.Handle, immersiveDarkMode, ref dark, sizeof(int));
+        if (SystemParameters.HighContrast)
+        {
+            int none = 1;
+            DwmSetWindowAttribute(source.Handle, systemBackdrop, ref none, sizeof(int));
+            ShellBackdrop.SetResourceReference(Panel.BackgroundProperty, "WindowBackdrop");
+        }
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621) || SystemParameters.HighContrast)
             return;
         int material = mica;
@@ -167,6 +173,18 @@ public partial class MainWindow : Window
         if (message == 0x0219 && parameter.ToInt64() is 0x0007 or 0x8000 or 0x8004)
             Dispatcher.BeginInvoke(RefreshQuickAccess, DispatcherPriority.Background);
         const int colorizationChanged = 0x0320;
+        if (message is 0x001A or 0x031A)
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (closed) return;
+                if (Appearance.Changed)
+                {
+                    Appearance.Apply(Application.Current.Resources);
+                    if (HwndSource.FromHwnd(window) is { } source)
+                        ApplyWindowBackdrop(source);
+                }
+                quickAccess.UpdateIcon();
+            }, DispatcherPriority.Background);
         if (message == colorizationChanged)
             Dispatcher.BeginInvoke(() => Appearance.ApplyAccent(Application.Current.Resources), DispatcherPriority.Background);
         return IntPtr.Zero;
@@ -401,7 +419,7 @@ public partial class MainWindow : Window
                     SetProfileExport(snapshot.Profiles ?? throw new InvalidOperationException("The monitor worker returned no profiles."));
                 var pageChanged = page.Name == Settings.SavedSettingsPage && next.ReadProfiles ||
                     page.Name == "Firmware" && previousFirmware != firmware ||
-                    (page.Name == Settings.InputsPage || MatchesKvm(Search.Text.Trim())) &&
+                    page.Name == Settings.InputsPage &&
                     ((previous?.Routes is null) != (snapshot.Routes is null));
                 if ((layoutChanged && page.Name != "Windows settings") || pageChanged)
                     Render();
@@ -506,7 +524,9 @@ public partial class MainWindow : Window
         Status.Text = message;
         Status.ToolTip = message;
         Status.Foreground = Brush(error ? "Error" : "Muted");
-        StatusArea.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Connection.Text = !error && message.Length > 0 && IsOnline ? message : ConnectionSummary;
+        Connection.ToolTip = Connection.Text == ConnectionSummary ? ConnectionHelp : message;
+        StatusArea.Visibility = error && message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         quickAccess.Report(message, error);
     }
 
@@ -536,6 +556,11 @@ public partial class MainWindow : Window
             hint.Margin = new Thickness(0, 3, 0, 7);
             PageHeader.Children.Add(hint);
         }
+        if (term.Length == 0 && !IsOnline && page.Name is not ("Windows settings" or Settings.SavedSettingsPage or "General" or "Shortcuts"))
+        {
+            ConnectionCard();
+            return;
+        }
         if (term.Length == 0 && page.Name == "Firmware")
         {
             RenderFirmware();
@@ -543,8 +568,6 @@ public partial class MainWindow : Window
         }
         if (term.Length > 0)
         {
-            if (!IsOnline)
-                ConnectionCard();
             SearchResults(term);
             return;
         }
@@ -575,8 +598,11 @@ public partial class MainWindow : Window
         RenderPage(tabNames[tabs.SelectedIndex]);
     }
 
+    private readonly Dictionary<string, FrameworkElement> searchAnchors = new(StringComparer.OrdinalIgnoreCase);
+
     private void ClearPageBody()
     {
+        searchAnchors.Clear();
         PageBody.Children.Clear();
         updateEditors.Clear();
         layoutPreview = null;
@@ -603,7 +629,7 @@ public partial class MainWindow : Window
         }
         if (page.Name == "General")
             RenderAppPreferences();
-        foreach (var section in page.Sections.Where(section => section.Tab == tab))
+        foreach (var section in page.Sections.Where(section => IsOnline && section.Tab == tab))
         {
             RenderSection(section.Title, section.Keys.Where(key => snapshot?.Values.ContainsKey(key) ?? true));
             if (section.Title == "HDR")
@@ -630,6 +656,7 @@ public partial class MainWindow : Window
     private void ConnectionCard()
     {
         var card = Card("Monitor connection");
+        card.Children.Add(DevicePreview.ConnectionPhoto());
         var row = Row(card, ConnectionSummary, subtitle: ConnectionHelp);
         if (!IsOnline)
         {
@@ -647,25 +674,28 @@ public partial class MainWindow : Window
 
     private void SearchResults(string term)
     {
-        var pictureModeMatches = "Picture mode HDR SDR".Contains(term, StringComparison.OrdinalIgnoreCase) ||
-            Settings.PictureModes.Values.Any(modes => modes.Any(mode => mode.Contains(term, StringComparison.OrdinalIgnoreCase)));
-        if (pictureModeMatches)
-            RenderPictureMode();
-        bool kvmMatches = MatchesKvm(term);
-        if (kvmMatches && IsOnline)
-            Kvm();
-        bool Matches(string? label) => label?.Contains(term, StringComparison.OrdinalIgnoreCase) == true;
-        var matches = Settings.Pages.SelectMany(item => item.Sections).SelectMany(section =>
-            term.Length >= 3 && (Matches(section.Title) || Matches(section.Tab)) ? section.Keys :
-            section.Keys.Where(key => Matches(Settings.Label(key)) || Matches(key)))
-            .Distinct().Where(key => snapshot?.Availability.GetValueOrDefault(key, 1) != 2).ToArray();
-        RenderSection("Settings", matches);
-        if (matches.Length == 0 && !pictureModeMatches && !kvmMatches)
+        var results = SearchIndex.Find(term);
+        foreach (var hit in results)
+        {
+            var link = ActionButton($"{hit.Title}   ·   {hit.Page}", () =>
+            {
+                if (hit.Tab is not null)
+                    selectedTabs[hit.Page] = hit.Tab;
+                if (hit.Section is not null)
+                    expandedSections[(hit.Page, hit.Section)] = true;
+                if (hit.Title == "New preset" && IsOnline)
+                    presetEditorOpen = true;
+                Navigate(Settings.Pages.Single(item => item.Name == hit.Page));
+                if (searchAnchors.TryGetValue(hit.Anchor, out var target))
+                    Dispatcher.BeginInvoke(target.BringIntoView, DispatcherPriority.Loaded);
+            });
+            link.Style = (Style)FindResource("NavigationItem");
+            link.HorizontalContentAlignment = HorizontalAlignment.Left;
+            PageBody.Children.Add(link);
+        }
+        if (results.Length == 0)
             PageBody.Children.Add(Text("No settings match your search.", 14, "Muted"));
     }
-
-    private static bool MatchesKvm(string term) =>
-        term.Length > 0 && "KVM USB upstream assignments".Contains(term, StringComparison.OrdinalIgnoreCase);
 
     private bool PictureModePending => writing?.PictureMode is not null || requests.Any(request => request.PictureMode is not null);
 
@@ -720,6 +750,16 @@ public partial class MainWindow : Window
         if (layoutPreview is null)
             return;
 
+        if (PresentValue("PBPOnOff") == 1 && PresentValue("PBPLayOut") == 2)
+        {
+            if (layoutPreview.Tag is not true)
+                layoutPreview.Child = DevicePreview.Frame(new Border { Background = Brush("Surface"), Child = new TextBlock
+                { Text = "Custom split", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } }, 3440d / 1440, true, 270);
+            layoutPreview.Tag = true;
+            renderedPipLayout = null;
+            return;
+        }
+        layoutPreview.Tag = null;
         var primary = PresentValue("InputSource") is int input ? Settings.Value("InputSource", input) : "Primary input";
         var split = PresentValue("PBPOnOff") == 1;
         var picture = !split && PresentValue("PIPOnOff") == 1;
@@ -858,7 +898,7 @@ public partial class MainWindow : Window
         var (min, max) = (range[0], range[1]);
         if ((max - min >= 10 && !Settings.IsNaviKey(key)) || key == "Sharpness")
         {
-            var track = new Grid();
+            var track = new Grid { Width = compact ? double.NaN : Math.Min(240, Math.Max(112, (ActualWidth - 510) * .43)), HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right };
             track.ColumnDefinitions.Add(new ColumnDefinition());
             track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(compact ? 0 : 59) });
             var slider = new Slider { Minimum = min, Maximum = max, Value = value.Value, SmallChange = 1, LargeChange = 5 };
@@ -1045,6 +1085,7 @@ public partial class MainWindow : Window
             Background = Brush("CardFill"), BorderBrush = Brush("CardStroke"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(7), Child = body, Margin = host is null ? new Thickness(0, 9, 0, 0) : new Thickness(16, 0, 16, 7)
         };
+        searchAnchors[title] = shell;
         (host ?? PageBody).Children.Add(shell);
         return stack;
     }
@@ -1052,9 +1093,9 @@ public partial class MainWindow : Window
     private Grid Row(Panel card, string label, bool compact = false, string? description = null, string? subtitle = null,
         string? infoName = null)
     {
-        var row = new Grid { MinHeight = compact ? 36 : 52, Margin = new Thickness(compact ? 10 : 16, 0, compact ? 10 : 16, 0) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(compact ? 27 : 1.1, compact ? GridUnitType.Pixel : GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var row = new Grid { MinHeight = compact ? 36 : 60, Margin = new Thickness(compact ? 10 : 16, 0, compact ? 10 : 16, 0) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(compact ? 27 : 1, compact ? GridUnitType.Pixel : GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = compact ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         if (compact)
         {
@@ -1120,6 +1161,7 @@ public partial class MainWindow : Window
         else
             name.Margin = new Thickness(0, 0, 14, 0);
         Put(row, name, 0);
+        searchAnchors[label] = row;
         card.Children.Add(new Border { BorderBrush = Brush("Border"),
             BorderThickness = new Thickness(0, compact && card.Children.Count == 0 ? 0 : 1, 0, 0), Child = row });
         return row;

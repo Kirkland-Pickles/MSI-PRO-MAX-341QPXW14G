@@ -44,7 +44,7 @@
               <TextBlock Text="PRO MAX 341QPXW14G" FontSize="12" FontWeight="SemiBold"/>
               <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                 <TextBlock x:Name="ConnectionGlyph" Text="&#xE88E;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource Muted}"/>
-                <TextBlock x:Name="Connection" Text="Checking USB…" Foreground="{DynamicResource Muted}" FontSize="12" Margin="6,0,0,0"/>
+                <TextBlock x:Name="Connection" MaxWidth="177" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Text="Checking USB…" Foreground="{DynamicResource Muted}" FontSize="12" Margin="6,0,0,0"/>
               </StackPanel>
               </StackPanel>
             </DockPanel>
