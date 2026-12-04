@@ -16,7 +16,7 @@ public partial class MainWindow
 {
     private DesktopPreferences preferences = DesktopPreferences.Load();
     private readonly Dictionary<int, string> registeredShortcuts = new();
-    private readonly DispatcherTimer gKeyTimer = new() { Interval = TimeSpan.FromMilliseconds(800) };
+    private readonly DispatcherTimer gKeyTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer appLinkTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private bool readingGKey;
     private bool gKeyWasPressed;
@@ -50,7 +50,7 @@ public partial class MainWindow
         {
             var reply = await monitorClient.SendAsync(new(GKey: true));
             if (reply.Pressed && !gKeyWasPressed && !exiting && !closed)
-                RunShortcut(preferences.GKey);
+                await RunGKeyAsync();
             gKeyWasPressed = reply.Pressed;
         }
         catch (Exception error) when (error is IOException or Win32Exception or InvalidOperationException or System.Text.Json.JsonException)
@@ -104,17 +104,7 @@ public partial class MainWindow
 
     private void RenderShortcuts()
     {
-        var gKey = Card("G Key");
-        var assignment = Row(gKey, "Action", subtitle: "Runs when you press the monitor’s G Key. Monitor Control must stay open in the tray.");
-        var choice = Choose("G Key action", GKeyActions, Array.IndexOf(GKeyActions, preferences.GKey));
-        choice.SelectionChanged += (_, _) =>
-        {
-            if (choice.SelectedItem is not string action || !SavePreferences(preferences with { GKey = action }))
-                return;
-            gKeyWasPressed = false;
-            gKeyTimer.IsEnabled = action != "Off";
-        };
-        Put(assignment, choice, 1);
+        RenderGKey();
 
         var keyboard = Card("Keyboard shortcuts");
         for (int index = 0; index < ShortcutActions.Length; index++)
@@ -293,8 +283,8 @@ public partial class MainWindow
         var layout = Card("Window layouts");
         var body = new StackPanel { Margin = new Thickness(16, 10, 16, 14) };
         layout.Children.Add(body);
-        var presets = WindowLayouts.Presets;
-        var shape = presets.ContainsKey(preferences.Layout) ? preferences.Layout : "Two columns";
+        var presets = WindowLayouts.Presets.Concat(WindowLayouts.LegacyPresets).ToDictionary();
+        var shape = WindowLayouts.Presets.ContainsKey(preferences.Layout) ? preferences.Layout : "Two columns";
         var displays = Forms.Screen.AllScreens;
         var msiDisplays = displays.Select(DesktopSettings.IsMsiTarget).ToArray();
         var window = new WindowInteropHelper(this).Handle;
@@ -348,6 +338,9 @@ public partial class MainWindow
         var saveLayout = new Button { Content = "Save layout…" };
         var loadLayout = new Button { Content = "Load" };
         var deleteLayout = new Button { Content = "Delete…" };
+        var fill = new Button { Content = "Fill empty zones" };
+        fill.Click += (_, _) => FillEmptyZones();
+        fill.ToolTip = "Suggest open windows on this display first, putting the frontmost ones in larger zones.";
         var refresh = ActionButton("Refresh windows", UpdateWindows);
         apply.Click += async (_, _) => await ApplyLayout();
         clear.Click += (_, _) => UpdateAssignments();
@@ -361,15 +354,15 @@ public partial class MainWindow
         }
         savedPicker.SelectionChanged += (_, _) => loadLayout.IsEnabled = deleteLayout.IsEnabled = savedPicker.SelectedIndex >= 0;
         SyncLibrary(null);
-        foreach (var button in new[] { refresh, clear, saveLayout, apply })
+        foreach (var button in new[] { fill, refresh, clear, saveLayout, apply })
         {
             button.Margin = new Thickness(8, 3, 0, 0);
             footer.Children.Add(button);
         }
 
-        foreach (var (name, zones) in presets)
+        foreach (var (name, zones) in WindowLayouts.Presets)
         {
-            var diagram = new LayoutDiagram(zones) { Width = 66, Height = 42, Margin = new Thickness(0, 0, 0, 5),
+            var diagram = new LayoutDiagram(zones) { Width = 74, Height = 34,
                 IsHitTestVisible = false };
             for (int index = 0; index < zones.Length; index++)
             {
@@ -380,9 +373,9 @@ public partial class MainWindow
                     BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(2), Margin = new Thickness(.5), Child = number });
             }
             var thumbnail = new StackPanel();
-            thumbnail.Children.Add(diagram);
-            thumbnail.Children.Add(new TextBlock { Text = name, FontSize = 11, TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
+            thumbnail.Children.Add(new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = diagram });
+            thumbnail.Children.Add(new TextBlock { Text = name, FontSize = 11, Margin = new Thickness(0, 4, 0, 0),
+                TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
             var button = ActionButton(thumbnail, () =>
             {
                 if (shape == name)
@@ -435,7 +428,7 @@ public partial class MainWindow
             var name = AskName("Save window layout", "Layout name", "", candidate => !library.ContainsKey(candidate));
             if (name is null) return;
             var updated = new Dictionary<string, SavedWindowLayout>(library, StringComparer.OrdinalIgnoreCase)
-            { [name] = new(shape, displays[target.SelectedIndex].DeviceName, apps) };
+            { [name] = new(shape, displays[target.SelectedIndex].DeviceName, apps, VendorOrder: true) };
             if (!StoreLayoutLibrary(updated)) return;
             library = updated;
             SyncLibrary(name);
@@ -446,18 +439,12 @@ public partial class MainWindow
         {
             if (savedPicker.SelectedItem is not string name || !library.TryGetValue(name, out var saved)) return;
             windows = DesktopSettings.OpenWindows(window).ToArray();
-            var candidates = windows.Select(item => (item.Handle, Path: DesktopSettings.ApplicationPath(item.Handle))).ToArray();
-            Array.Clear(assignments);
             shape = saved.Shape;
             selectedZone = 0;
-            int missing = 0;
-            for (int zone = 0; zone < saved.Apps.Length; zone++)
-            {
-                if (saved.Apps[zone] is not string path) continue;
-                assignments[zone] = candidates.FirstOrDefault(item => StringComparer.OrdinalIgnoreCase.Equals(path, item.Path) &&
-                    !assignments.Contains(item.Handle)).Handle;
-                if (assignments[zone] == IntPtr.Zero) missing++;
-            }
+            Array.Clear(assignments);
+            var matches = ResolveSavedWindows(saved, windows);
+            matches.CopyTo(assignments, 0);
+            int missing = saved.Apps.Count(path => path is not null) - matches.Count(handle => handle != IntPtr.Zero);
             var display = Array.FindIndex(displays, item => item.DeviceName == saved.Display);
             target.SelectedIndex = display;
             BuildPreview();
@@ -518,6 +505,29 @@ public partial class MainWindow
             }
         }
 
+        void FillEmptyZones()
+        {
+            if (target.SelectedIndex < 0) return;
+            UpdateWindows();
+            var display = displays[target.SelectedIndex];
+            var candidates = windows.Where(item => !assignments.Contains(item.Handle))
+                .OrderBy(item => DesktopSettings.IsIconic(item.Handle))
+                .ThenByDescending(item => Forms.Screen.FromHandle(item.Handle).DeviceName == display.DeviceName)
+                .Select(item => item.Handle);
+            var zones = presets[shape];
+            var empty = Enumerable.Range(0, zones.Length).Where(i => assignments[i] == IntPtr.Zero)
+                .OrderByDescending(i => zones[i].Width * zones[i].Height);
+            int added = 0;
+            foreach (var (zone, handle) in empty.Zip(candidates).ToArray())
+            {
+                assignments[zone] = handle;
+                added++;
+            }
+            UpdateAssignments();
+            placementFeedback.Text = added == 0 ? "No additional windows available." : "Review the assignments, then choose Apply layout.";
+            placementFeedback.Visibility = Visibility.Visible;
+        }
+
         void UpdateWindows()
         {
             windows = DesktopSettings.OpenWindows(window).ToArray();
@@ -539,7 +549,7 @@ public partial class MainWindow
             zoneButtons.Clear();
             if (target.SelectedIndex < 0)
             {
-                saveLayout.IsEnabled = false;
+                fill.IsEnabled = saveLayout.IsEnabled = false;
                 frame.Child = Text(displays.Length == 0 ? "Windows did not report any displays." : "Choose a target display.", 13, "Muted");
                 apply.IsEnabled = clear.IsEnabled = picker.IsEnabled = false;
                 return;
@@ -557,10 +567,10 @@ public partial class MainWindow
             {
                 int slot = zone;
                 var button = ActionButton("", () => { selectedZone = slot; UpdateAssignments(); });
-                button.MinHeight = 0;
+                button.MinWidth = button.MinHeight = 0;
                 button.VerticalAlignment = VerticalAlignment.Stretch;
                 button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                button.Margin = new Thickness(1, 1, 1, 0);
+                button.Margin = new Thickness(.5);
                 button.Padding = new Thickness(5, 2, 5, 2);
                 button.Foreground = Brushes.White;
                 AutomationProperties.SetAutomationId(button, $"WindowZone-{slot + 1}");
@@ -600,6 +610,7 @@ public partial class MainWindow
                 AutomationProperties.SetItemStatus(button, selected ? "Selected" : "");
                 button.ToolTip = title is null ? $"Assign a window to zone {label}" : $"Zone {label} · {title}";
             }
+            fill.IsEnabled = target.SelectedIndex >= 0 && assignments.Take(presets[shape].Length).Contains(IntPtr.Zero);
             clear.IsEnabled = assignments.Any(handle => handle != IntPtr.Zero);
             saveLayout.IsEnabled = apply.IsEnabled = clear.IsEnabled && target.SelectedIndex >= 0;
         }

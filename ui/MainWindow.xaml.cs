@@ -41,6 +41,8 @@ public partial class MainWindow : Window
     private string kvmPort = "usb-b";
     private Action? syncKvmEditor;
 
+    private readonly Dictionary<string, Expander> sidebarGroups = new();
+
     public MainWindow()
     {
         InitializeComponent();
@@ -51,9 +53,10 @@ public partial class MainWindow : Window
         Navigation.Children.Add(NavigationLink("General"));
         Navigation.Children.Add(new Border { Height = 1, Background = Brush("Border"), Margin = new Thickness(8, 2, 8, 5) });
         AddNavigationGroup("Display", "\uE7F8", true, "Image", "OLED Care", "On-screen display");
-        AddNavigationGroup("Connections", "\uE88E", true, Settings.InputsPage, "PIP/PBP");
+        AddNavigationGroup("Connections", "\uE88E", false, Settings.InputsPage, "PIP/PBP");
         AddNavigationGroup("Controls & Windows", "\uE765", false, "Presence sensor", "Shortcuts", "Windows settings");
         AddNavigationGroup("Tools", "\uE90F", false, Settings.SavedSettingsPage, "Firmware");
+        page = Settings.Pages.FirstOrDefault(item => item.Name == preferences.LastPage) ?? Settings.Pages[0];
         settle.Tick += (_, _) => Flush();
         reconnect.Tick += (_, _) =>
         {
@@ -62,6 +65,7 @@ public partial class MainWindow : Window
         };
         Loaded += (_, _) => StartMonitorSession();
         serialRemask.Tick += (_, _) => MaskSerial();
+        serialToastTimer.Tick += (_, _) => HideSerialToast();
         Deactivated += (_, _) => MaskSerial();
         PreviewKeyDown += (_, e) =>
         {
@@ -99,6 +103,10 @@ public partial class MainWindow : Window
         };
         Closing += (_, e) =>
         {
+            var groups = sidebarGroups.Where(pair => pair.Value.IsExpanded).Select(pair => pair.Key).ToArray();
+            if (preferences.LastPage != page.Name || !groups.SequenceEqual(preferences.ExpandedGroups ?? []))
+                SavePreferences(preferences with { LastPage = page.Name, ExpandedGroups = groups });
+            MaskSerial();
             if (!exiting)
             {
                 e.Cancel = true;
@@ -171,7 +179,10 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(() => RunShortcut(shortcut));
         }
         if (message == 0x0219 && parameter.ToInt64() is 0x0007 or 0x8000 or 0x8004)
+        {
+            MaskSerial();
             Dispatcher.BeginInvoke(RefreshQuickAccess, DispatcherPriority.Background);
+        }
         const int colorizationChanged = 0x0320;
         if (message is 0x001A or 0x031A)
             Dispatcher.BeginInvoke(() =>
@@ -233,11 +244,12 @@ public partial class MainWindow : Window
         header.Children.Add(glyph);
         header.Children.Add(Text(name));
         var content = new StackPanel();
-        var group = new Expander { Header = header, Content = content, IsExpanded = expanded,
+        var group = new Expander { Header = header, Content = content, IsExpanded = preferences.ExpandedGroups?.Contains(name) ?? expanded,
             Margin = new Thickness(0, 2, 0, 2), MinHeight = 36, Padding = new Thickness(12, 0, 13, 0) };
         AutomationProperties.SetName(group, name);
         foreach (var child in pages)
             content.Children.Add(NavigationLink(child, group));
+        sidebarGroups.Add(name, group);
         Navigation.Children.Add(group);
     }
 

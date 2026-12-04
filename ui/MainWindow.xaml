@@ -55,19 +55,26 @@
                 <TextBlock x:Name="FirmwareInSidebar" Text="—" FontSize="11" Margin="6,0,0,0"/>
               </StackPanel>
               <Button Grid.Column="1" x:Name="CopySerial" Click="Serial_Click" Padding="5,2" MinHeight="22" MaxWidth="170"
-                      Background="Transparent" BorderBrush="Transparent" ToolTip="Copy serial number" ToolTipService.Placement="Top"
+                      Background="Transparent" BorderBrush="Transparent" ToolTip="Reveal and copy serial number" ToolTipService.Placement="Top"
                       AutomationProperties.Name="Copy serial number">
                 <DockPanel>
                   <TextBlock DockPanel.Dock="Left" Text="SN" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,0,7,0"/>
-                  <Grid MinWidth="75">
-                    <TextBlock x:Name="SerialMask" Text="A9W3N1X6K5N8" FontFamily="Consolas" FontSize="11" TextWrapping="NoWrap"
+                  <Grid Width="104" ClipToBounds="True">
+                    <TextBlock x:Name="SerialMask" Text="••••••••••••" FontFamily="Consolas" FontSize="11" TextWrapping="NoWrap"
                                Foreground="{DynamicResource Muted}" AutomationProperties.Name="Serial number hidden">
-                      <TextBlock.Effect><BlurEffect Radius="4"/></TextBlock.Effect>
+                      <TextBlock.Effect><BlurEffect Radius="2"/></TextBlock.Effect>
                     </TextBlock>
-                    <TextBlock x:Name="SerialValue" FontSize="11" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+                    <TextBlock x:Name="SerialValue" FontFamily="Consolas" FontSize="11" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
                   </Grid>
                 </DockPanel>
               </Button>
+              <Popup x:Name="SerialToast" PlacementTarget="{Binding ElementName=CopySerial}" Placement="Top"
+                     VerticalOffset="-4" AllowsTransparency="True" IsHitTestVisible="False" PopupAnimation="{DynamicResource PopupTransition}">
+                <Border Padding="9,5" CornerRadius="5" Background="{DynamicResource PopupSurface}"
+                        BorderBrush="{DynamicResource ControlStroke}" BorderThickness="1">
+                  <TextBlock x:Name="SerialNotice" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
+                </Border>
+              </Popup>
             </Grid>
           </StackPanel>
         </Border>

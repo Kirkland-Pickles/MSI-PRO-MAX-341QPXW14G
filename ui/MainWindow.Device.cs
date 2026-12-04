@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
@@ -12,63 +13,84 @@ namespace MonitorControl;
 
 public partial class MainWindow
 {
-    private readonly DispatcherTimer serialRemask = new() { Interval = TimeSpan.FromSeconds(4) };
+    private readonly DispatcherTimer serialRemask = new() { Interval = TimeSpan.FromSeconds(2.5) };
+    private readonly DispatcherTimer serialToastTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
+    private int serialSession;
     private bool readingSerial;
 
     private async void Serial_Click(object sender, RoutedEventArgs e)
     {
-        if (readingSerial)
-            return;
+        if (readingSerial) return;
+        var session = serialSession;
+        bool Active() => !closed && IsActive && session == serialSession;
         readingSerial = true;
+        serialRemask.Stop();
         try
         {
-            var serial = await ReadDisplaySerialAsync();
-            if (closed)
-                return;
+            var serial = SerialValue.Text;
+            if (serial.Length == 0)
+            {
+                serial = await ReadDisplaySerialAsync();
+            }
+            if (!Active()) return;
             if (serial is null)
+                NotifySerial("Serial number unavailable");
+            else
             {
-                if (IsActive)
-                    ShowSerialFeedback("Unavailable", "Serial number unavailable");
-                return;
+                bool copied = false;
+                for (int attempt = 0; attempt < 3 && Active(); attempt++)
+                {
+                    try
+                    {
+                        Clipboard.SetText(serial);
+                        copied = true;
+                        break;
+                    }
+                    catch (ExternalException) { await Task.Delay(70); }
+                }
+                if (!Active()) return;
+                SerialValue.Text = serial;
+                SerialMask.Visibility = Visibility.Collapsed;
+                SerialValue.Visibility = Visibility.Visible;
+                if (SystemParameters.ClientAreaAnimation)
+                    SerialValue.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(.7, 1,
+                        TimeSpan.FromMilliseconds(100)) { FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop });
+                NotifySerial(copied ? "Serial number copied" : "Clipboard busy. Click to copy again.");
             }
-
-            var feedback = "Serial number copied";
-            try
-            {
-                Clipboard.SetText(serial);
-            }
-            catch (ExternalException)
-            {
-                feedback = "Clipboard busy. Click to copy again.";
-            }
-            if (IsActive)
-                ShowSerialFeedback(serial, feedback);
+            serialRemask.Start();
         }
         finally
         {
-            readingSerial = false;
+            if (session == serialSession) readingSerial = false;
         }
     }
 
-    private void ShowSerialFeedback(string value, string feedback)
+    private void NotifySerial(string message)
     {
-        serialRemask.Stop();
-        SerialMask.Visibility = Visibility.Collapsed;
-        SerialValue.Text = value;
-        SerialValue.Visibility = Visibility.Visible;
-        CopySerial.ToolTip = feedback;
-        AutomationProperties.SetHelpText(CopySerial, feedback);
-        serialRemask.Start();
+        SerialNotice.Text = message;
+        SerialToast.IsOpen = true;
+        serialToastTimer.Stop();
+        serialToastTimer.Start();
+        if (UIElementAutomationPeer.CreatePeerForElement(SerialNotice) is { } peer)
+            peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private void MaskSerial()
     {
+        serialSession++;
+        readingSerial = false;
         serialRemask.Stop();
         SerialValue.Text = "";
         SerialValue.Visibility = Visibility.Collapsed;
         SerialMask.Visibility = Visibility.Visible;
-        CopySerial.ToolTip = "Copy serial number";
-        AutomationProperties.SetHelpText(CopySerial, "");
+        HideSerialToast();
+    }
+
+    private void HideSerialToast()
+    {
+        serialToastTimer.Stop();
+        SerialToast.IsOpen = false;
+        SerialNotice.Text = "";
     }
 
     private static async Task<string?> ReadDisplaySerialAsync()
@@ -124,7 +146,19 @@ public partial class MainWindow
         var toggle = new FluentSwitch { Style = (Style)FindResource("ToggleSwitch"), HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(toggle, "Launch on startup");
-        try { toggle.IsChecked = DesktopSettings.LaunchAtSignIn; }
+        var windowsStartup = ActionButton("Startup apps", () => ExecuteWindows(() => DesktopSettings.Open("ms-settings:startupapps")));
+        var startupActions = new StackPanel { Orientation = Orientation.Horizontal };
+        windowsStartup.Margin = new Thickness(0, 0, 8, 0);
+        windowsStartup.Visibility = Visibility.Collapsed;
+        startupActions.Children.Add(windowsStartup);
+        startupActions.Children.Add(toggle);
+        void RefreshStartup()
+        {
+            bool blocked = DesktopSettings.SignInBlockedByWindows;
+            toggle.IsChecked = DesktopSettings.LaunchAtSignIn && !blocked;
+            windowsStartup.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
+        }
+        try { RefreshStartup(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
         {
             toggle.IsEnabled = false;
@@ -135,7 +169,9 @@ public partial class MainWindow
             try
             {
                 DesktopSettings.LaunchAtSignIn = toggle.IsChecked == true;
-                Report(toggle.IsChecked == true ? "Launch on startup enabled" : "Launch on startup disabled");
+                RefreshStartup();
+                Report(windowsStartup.IsVisible ? "Enable Open Monitor Control in Windows Startup apps." :
+                    toggle.IsChecked == true ? "Launch on startup enabled" : "Launch on startup disabled", windowsStartup.IsVisible);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
             {
@@ -143,7 +179,7 @@ public partial class MainWindow
                 Report(error.Message, true);
             }
         };
-        Put(startup, toggle, 1);
+        Put(startup, startupActions, 1);
 
         var maintenance = Card("Monitor maintenance");
         var resetRow = Row(maintenance, "Factory reset");

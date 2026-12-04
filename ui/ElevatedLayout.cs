@@ -52,7 +52,7 @@ internal static class ElevatedLayout
         {
             var request = JsonSerializer.Deserialize<Request>(Convert.FromBase64String(payload));
             if (request is not { Layout: not null, Display: not null, Windows: not null, Owners: not null } ||
-                !WindowLayouts.Presets.TryGetValue(request.Layout, out var zones) ||
+                !WindowLayouts.TryGet(request.Layout, out var zones) ||
                 request.Windows.Length != zones.Length || request.Owners.Length != zones.Length)
                 return InvalidRequest;
             var display = Forms.Screen.AllScreens.FirstOrDefault(screen => screen.DeviceName == request.Display);

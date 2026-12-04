@@ -5,7 +5,7 @@ namespace MonitorControl;
 
 public partial class MainWindow
 {
-    private sealed record SavedWindowLayout(string Shape, string Display, string?[] Apps);
+    private sealed record SavedWindowLayout(string Shape, string Display, string?[] Apps, bool VendorOrder = false);
     private static readonly string LayoutsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "OpenMonitorControl", "layouts.json");
     private bool layoutLibraryUnavailable;
@@ -18,7 +18,7 @@ public partial class MainWindow
             var entries = JsonSerializer.Deserialize<Dictionary<string, SavedWindowLayout>>(File.ReadAllText(LayoutsFile));
             if (entries is null || entries.Any(pair => string.IsNullOrWhiteSpace(pair.Key) ||
                 pair.Value is not { Shape: not null, Display: not null, Apps: not null } item ||
-                !WindowLayouts.Presets.TryGetValue(item.Shape, out var zones) || item.Apps.Length != zones.Length))
+                !WindowLayouts.TryGet(item.Shape, out var zones) || item.Apps.Length != zones.Length))
                 throw new JsonException();
             return new(entries, StringComparer.OrdinalIgnoreCase);
         }
@@ -29,6 +29,18 @@ public partial class MainWindow
             Report("Windows could not read your saved layouts. The file has been preserved.", true);
         }
         return new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static IntPtr[] ResolveSavedWindows(SavedWindowLayout saved, IEnumerable<(IntPtr Handle, string Name)> windows)
+    {
+        var candidates = windows.Select(item => (item.Handle, Path: DesktopSettings.ApplicationPath(item.Handle))).ToArray();
+        var apps = saved.Shape == "Large right" && !saved.VendorOrder ? [saved.Apps[1], saved.Apps[2], saved.Apps[0]] : saved.Apps;
+        var handles = new IntPtr[apps.Length];
+        for (int i = 0; i < apps.Length; i++)
+            if (apps[i] is string path)
+                handles[i] = candidates.FirstOrDefault(candidate => StringComparer.OrdinalIgnoreCase.Equals(path, candidate.Path) &&
+                    !handles.Contains(candidate.Handle)).Handle;
+        return handles;
     }
 
     private bool StoreLayoutLibrary(Dictionary<string, SavedWindowLayout> layouts)
