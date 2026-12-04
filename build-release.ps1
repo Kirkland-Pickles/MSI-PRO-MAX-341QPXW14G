@@ -58,3 +58,9 @@ if ($files.Count -ne 1 -or $files[0].Name -ne 'MonitorControl.exe') {
 $package = Join-Path $output 'MonitorControl.exe'
 Move-Item -LiteralPath $files[0].FullName -Destination $package -Force
 Get-FileHash -LiteralPath $package -Algorithm SHA256
+
+$stagePath = (Resolve-Path -LiteralPath $staging).ProviderPath
+if ([IO.Path]::GetDirectoryName($stagePath) -eq (Resolve-Path -LiteralPath $cache).ProviderPath -and
+    [IO.Path]::GetFileName($stagePath) -match '^[0-9a-f]{32}$') {
+    Remove-Item -LiteralPath $stagePath -Recurse -Force
+}
