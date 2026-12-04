@@ -677,7 +677,7 @@ public partial class MainWindow : Window
         var results = SearchIndex.Find(term);
         foreach (var hit in results)
         {
-            var link = ActionButton($"{hit.Title}   ·   {hit.Page}", () =>
+            var link = ActionButton(hit.Title == hit.Page ? hit.Title : $"{hit.Title}   ·   {hit.Page}", () =>
             {
                 if (hit.Tab is not null)
                     selectedTabs[hit.Page] = hit.Tab;
@@ -898,7 +898,8 @@ public partial class MainWindow : Window
         var (min, max) = (range[0], range[1]);
         if ((max - min >= 10 && !Settings.IsNaviKey(key)) || key == "Sharpness")
         {
-            var track = new Grid { Width = compact ? double.NaN : Math.Min(240, Math.Max(112, (ActualWidth - 510) * .43)), HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right };
+            if (!compact) SizeSliderColumn(row);
+            var track = new Grid();
             track.ColumnDefinitions.Add(new ColumnDefinition());
             track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(compact ? 0 : 59) });
             var slider = new Slider { Minimum = min, Maximum = max, Value = value.Value, SmallChange = 1, LargeChange = 5 };
@@ -1079,7 +1080,15 @@ public partial class MainWindow : Window
             body = expander;
         }
         else
-            stack.Children.Add(heading);
+        {
+            var header = new DockPanel { Margin = new Thickness(16, 5, 16, 10) };
+            var icon = Glyph(Settings.SectionIcon(title), 15);
+            icon.Width = 32;
+            heading.Margin = new Thickness(0);
+            header.Children.Add(icon);
+            header.Children.Add(heading);
+            stack.Children.Add(header);
+        }
         var shell = new Border
         {
             Background = Brush("CardFill"), BorderBrush = Brush("CardStroke"), BorderThickness = new Thickness(1),
@@ -1165,6 +1174,13 @@ public partial class MainWindow : Window
         card.Children.Add(new Border { BorderBrush = Brush("Border"),
             BorderThickness = new Thickness(0, compact && card.Children.Count == 0 ? 0 : 1, 0, 0), Child = row });
         return row;
+    }
+
+    private static void SizeSliderColumn(Grid row)
+    {
+        var controls = row.ColumnDefinitions[1];
+        controls.Width = new GridLength(1, GridUnitType.Star);
+        controls.MaxWidth = 240;
     }
 
     private static void Put(Grid grid, UIElement element, int column)

@@ -90,14 +90,13 @@ internal static class Appearance
         UpdateBrush(resources, "Accent", accent);
         UpdateBrush(resources, "AccentHover", hover);
         UpdateBrush(resources, "SelectionText", Color.FromArgb(85, accent.R, accent.G, accent.B));
-
     }
 
     private static void UpdateBrush(ResourceDictionary resources, string name, Color color)
     {
-            if (resources[name] is SolidColorBrush { IsFrozen: false } existing)
-                existing.Color = color;
-            else
-                resources[name] = new SolidColorBrush(color);
+        if (resources[name] is SolidColorBrush { IsFrozen: false } existing)
+            existing.Color = color;
+        else
+            resources[name] = new SolidColorBrush(color);
     }
 }

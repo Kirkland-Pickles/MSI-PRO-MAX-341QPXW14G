@@ -260,6 +260,7 @@ public partial class MainWindow
     private void WindowsSlider(Panel card, string label, uint current, int min, int max, int step, string unit, Action<uint> set)
     {
         var row = Row(card, label);
+        SizeSliderColumn(row);
         var values = new Grid();
         values.ColumnDefinitions.Add(new ColumnDefinition());
         values.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(66) });
@@ -343,9 +344,6 @@ public partial class MainWindow
         body.Children.Add(placementFeedback);
         var clear = ActionButton("Clear assignments", () => Array.Clear(assignments));
         var apply = new Button { Content = "Apply layout", VerticalAlignment = VerticalAlignment.Center };
-
-
-
         var library = ReadLayoutLibrary();
         var saveLayout = new Button { Content = "Save layout…" };
         var loadLayout = new Button { Content = "Load" };
@@ -463,7 +461,7 @@ public partial class MainWindow
             var display = Array.FindIndex(displays, item => item.DeviceName == saved.Display);
             target.SelectedIndex = display;
             BuildPreview();
-            var feedback = missing == 0 ? $"Loaded {name}." : $"Loaded {name}. {missing} assigned app window(s) unavailable.";
+            var feedback = missing == 0 ? $"Loaded {name}." : $"Loaded {name}. {missing} {(missing == 1 ? "assigned window is" : "assigned windows are")} unavailable.";
             if (display < 0) feedback += " Choose a target display before applying.";
             Report(feedback);
         }
@@ -542,7 +540,7 @@ public partial class MainWindow
             if (target.SelectedIndex < 0)
             {
                 saveLayout.IsEnabled = false;
-                frame.Child = Text("Windows did not report any displays.", 13, "Muted");
+                frame.Child = Text(displays.Length == 0 ? "Windows did not report any displays." : "Choose a target display.", 13, "Muted");
                 apply.IsEnabled = clear.IsEnabled = picker.IsEnabled = false;
                 return;
             }
