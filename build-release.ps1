@@ -26,7 +26,7 @@ if (!(Test-Path -LiteralPath $python) -or (Get-FileHash -LiteralPath $python -Al
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $worker = Join-Path $staging 'worker'
 [IO.Compression.ZipFile]::ExtractToDirectory($python, $worker)
-$workerFiles = @('ui/bridge.py', 'controls.py', 'msi_usb.py', 'profiles.py', 'advanced.py', 'firmware.py', 'protocol-fields.json',
+$workerFiles = @('profile-fields.json', 'ui/bridge.py', 'controls.py', 'msi_usb.py', 'profiles.py', 'advanced.py', 'firmware.py', 'protocol-fields.json',
     'protocol-queries.json', 'protocol-behaviors.json')
 foreach ($file in $workerFiles) {
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $worker

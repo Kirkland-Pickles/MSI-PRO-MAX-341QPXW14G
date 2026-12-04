@@ -14,10 +14,11 @@
   <ItemGroup>
     <Using Remove="System.Drawing" />
     <Using Remove="System.Windows.Forms" />
+    <EmbeddedResource Include="../profile-fields.json" LogicalName="MonitorControl.ProfileFields" />
     <Resource Include="tray.ico;tray-light.ico" />
   </ItemGroup>
   <ItemGroup Condition="'$(ReleaseWorkerArchive)' == ''">
-    <None Include="../controls.py;../msi_usb.py;../profiles.py;../advanced.py;../firmware.py;../protocol-fields.json;../protocol-queries.json;../protocol-behaviors.json"
+    <None Include="../profile-fields.json;../controls.py;../msi_usb.py;../profiles.py;../advanced.py;../firmware.py;../protocol-fields.json;../protocol-queries.json;../protocol-behaviors.json"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Update="bridge.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

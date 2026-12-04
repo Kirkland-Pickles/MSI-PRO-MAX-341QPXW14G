@@ -10,6 +10,14 @@ namespace MonitorControl;
 
 public partial class MainWindow
 {
+    private static readonly Dictionary<string, string[]> ProfileFields = LoadProfileFields();
+
+    private static Dictionary<string, string[]> LoadProfileFields()
+    {
+        using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("MonitorControl.ProfileFields")!;
+        return JsonSerializer.Deserialize<Dictionary<string, string[]>>(stream)!;
+    }
+
     private const string ProfileCollectionFormat = "monitor-profiles-v1";
     private PictureProfile[]? exportProfiles;
     private readonly HashSet<int> exportSelection = [];
@@ -329,11 +337,18 @@ public partial class MainWindow
             var selector = mode.EnumerateObject().Single();
             if (!Settings.PictureModes.TryGetValue(selector.Name, out var slots) ||
                 selector.Value.ValueKind != JsonValueKind.Number || !selector.Value.TryGetInt32(out int index) ||
-                index < 0 || index >= slots.Length)
+                index < 0 || index >= slots.Length || selector.Name == "CreatorMode" && !Settings.CreatorSlots.Contains(index))
                 throw new JsonException("The saved monitor mode is invalid.");
             if (!profile.TryGetProperty("settings", out var settings) || settings.ValueKind != JsonValueKind.Object ||
                 settings.Deserialize<Dictionary<string, int>>() is not { Count: > 0 } saved)
                 throw new JsonException("The file has no saved mode settings.");
+            foreach (var (key, value) in saved)
+            {
+                if (!ProfileFields["picture"].Contains(key) && !(format.GetString() == "monitor-preset-v1" && ProfileFields["additional"].Contains(key)) ||
+                    key == "DisplayHDR" && selector.Name != "HDRMode" ||
+                    snapshot is not null && (!snapshot.Limits.TryGetValue(key, out var range) || value < range[0] || value > range[1]))
+                    throw new JsonException($"Invalid saved setting: {key} ({value}).");
+            }
             return (saved, profile);
         }
         var values = profile.Deserialize<Dictionary<string, int>>();

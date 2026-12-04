@@ -16,12 +16,35 @@ def report(**values):
 
 
 class SavedModeTests(unittest.TestCase):
+    def setUp(self):
+        local = tempfile.TemporaryDirectory()
+        self.addCleanup(local.cleanup)
+        env = patch.dict("os.environ", {"LOCALAPPDATA": local.name})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_import_rejects_invalid_mode_and_value_before_io(self):
+        for slot, brightness in ((2, 50), (1, 150)):
+            with self.subTest(slot=slot), patch("profiles.settings_report") as read:
+                with self.assertRaises(ValueError):
+                    apply_mode(None, {"format": "monitor-mode-v1", "mode": {"CreatorMode": slot},
+                                      "settings": {"Brightness": brightness}})
+                read.assert_not_called()
+
+    def test_named_switch_preserves_outgoing_mode(self):
+        native = report(CreatorMode=1, Brightness=31)
+        srgb = report(CreatorMode=8, Brightness=20)
+        default = report(CreatorMode=1, Brightness=75)
+        with patch("profiles.require_target_display"), patch("profiles.query", return_value="000"), patch("profiles.time.sleep"), patch("profiles.feature_exchange"), patch("profiles.settings_report", side_effect=[native, srgb, srgb, srgb, default, native]):
+            apply_mode(None, {"format": "monitor-preset-v1", "mode": {"CreatorMode": 8}, "settings": {"Brightness": 20}})
+            self.assertEqual(select_picture_mode(None, {"CreatorMode": 1})["Brightness"], 31)
+
     def test_captured_profile_keeps_global_settings_out(self):
-        snapshot = report(CreatorMode=2, Brightness=52, Contrast=64, AudioVolume=30)
+        snapshot = report(CreatorMode=1, Brightness=52, Contrast=64, AudioVolume=30)
         with patch("profiles.require_target_display"), patch("profiles.query", return_value="000"), \
              patch("profiles.settings_report", return_value=snapshot):
             self.assertEqual(capture_mode(None), {
-                "format": "monitor-mode-v1", "mode": {"CreatorMode": 2},
+                "format": "monitor-mode-v1", "mode": {"CreatorMode": 1},
                 "settings": {"Brightness": 52, "Contrast": 64},
             })
 
