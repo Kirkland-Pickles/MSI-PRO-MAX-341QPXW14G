@@ -262,7 +262,11 @@ internal static class DesktopSettings
 
     public static string? ForegroundApplication()
     {
-        var window = GetForegroundWindow();
+        return ApplicationPath(GetForegroundWindow());
+    }
+
+    internal static string? ApplicationPath(IntPtr window)
+    {
         if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out var processId) == 0 || processId == Environment.ProcessId)
             return null;
         using var process = OpenProcess(QueryLimitedInformation, false, processId);

@@ -26,9 +26,27 @@ public partial class MainWindow
         ? $"Waiting for an {(hdr ? "HDR" : "SDR")} signal to apply the app-linked profile."
         : "";
 
+    private string lastLinkedActivity = "";
+    private TextBlock? linkedActivityView;
+
+    private void SetLinkedActivity(string message)
+    {
+        lastLinkedActivity = message;
+        if (linkedActivityView is { } view)
+        {
+            view.Text = message;
+            view.Visibility = Visibility.Visible;
+        }
+    }
+
     private void RenderNamedPresets()
     {
         ProfileGroupHeading("Named presets");
+        linkedActivityView = Text(lastLinkedActivity, 12, "Muted");
+        linkedActivityView.Visibility = lastLinkedActivity.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        linkedActivityView.Margin = new Thickness(0, 0, 0, 8);
+        AutomationProperties.SetLiveSetting(linkedActivityView, AutomationLiveSetting.Polite);
+        PageBody.Children.Add(linkedActivityView);
         RenderPresetCapture();
         foreach (var preset in (preferences.Presets ?? []).OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
             RenderPresetCard(preset);
@@ -155,6 +173,7 @@ public partial class MainWindow
             Placement = PlacementMode.Custom,
             CustomPopupPlacementCallback = (size, target, _) => PlacePresetMenu(more, size, target)
         };
+        AddMenuItem("Rename…", "\uE8AC", () => RenamePreset(preset));
         AddMenuItem("Link app…", "\uE71B", () => AddLinkedPreset(preset));
         if (linked.Length > 0)
             AddMenuItem(presetWithOpenLinks == preset.Id ? "Hide linked apps" : "Manage linked apps", "\uE8A7", () =>
@@ -250,12 +269,20 @@ public partial class MainWindow
         Report(capture.Replacing ? $"Updated {preset.Name}" : $"Saved {preset.Name}");
     }
 
+    private void RenamePreset(NamedPreset preset)
+    {
+        var name = AskName("Rename preset", "Preset name", preset.Name, candidate =>
+            preferences.Presets?.Any(item => item.Id != preset.Id && StringComparer.OrdinalIgnoreCase.Equals(item.Name, candidate)) != true);
+        if (name is null || name == preset.Name) return;
+        var presets = (preferences.Presets ?? []).Select(item => item.Id == preset.Id ? item with { Name = name } : item).ToList();
+        if (SavePreferences(preferences with { Presets = presets }, presetsOnly: true))
+            Render();
+    }
+
     private void AddLinkedPreset(NamedPreset preset)
     {
-        var executable = new OpenFileDialog { Title = $"Link an app to {preset.Name}", Filter = "Windows executable (*.exe)|*.exe" };
-        if (executable.ShowDialog(this) != true)
-            return;
-        var path = executable.FileName;
+        var path = ChooseRunningApp(preset.Name);
+        if (path is null) return;
         if (!string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase))
         {
             Report("Choose a Windows executable (.exe).", true);
@@ -340,6 +367,7 @@ public partial class MainWindow
             var profile = ReadProfileRestore(selected.Profile);
             if (profile.Hdr is bool hdr && current.Hdr != hdr)
             {
+                SetLinkedActivity($"Waiting for {(hdr ? "HDR" : "SDR")} · {selected.Name} · {Path.GetFileName(active)}");
                 linkedProfileSignal = hdr;
                 linkedProfileNeedsRefresh = false;
                 linkedProfileRetryAt = now + 4000;
@@ -369,6 +397,7 @@ public partial class MainWindow
             return;
         linkedProfileRequest = null;
         linkedProfileApplied = applied;
+        SetLinkedActivity($"{(applied ? "Applied" : "Could not apply")} {request.PresetLabel} · {Path.GetFileName(foregroundProfileApp)} · {DateTime.Now:t}");
         if (applied)
             return;
 
