@@ -2,7 +2,6 @@ import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import controls
@@ -90,7 +89,7 @@ class ControlTests(unittest.TestCase):
         send.assert_not_called()
 
     def test_missing_usb_has_a_distinct_connection_state(self):
-        with patch("msi_usb.subprocess.run", return_value=SimpleNamespace(stdout=b"")):
+        with patch("msi_usb.monitor_paths", return_value=[]):
             with self.assertRaises(MonitorConnectionError) as caught, open_monitor():
                 self.fail("An absent USB interface opened.")
         self.assertEqual(caught.exception.state, "disconnected")

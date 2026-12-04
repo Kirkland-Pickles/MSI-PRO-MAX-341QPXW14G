@@ -5,7 +5,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import re
+import uuid
 import subprocess
 import sys
 import time
@@ -44,19 +44,34 @@ def monitor_lock():
         win.CloseHandle(mutex)
 
 
+def monitor_paths():
+    config = c.WinDLL("cfgmgr32")
+    guid = c.create_string_buffer(uuid.UUID(HID_CLASS).bytes_le)
+    size = c.c_ulong()
+    for _ in range(3):
+        status = config.CM_Get_Device_Interface_List_SizeW(c.byref(size), guid, None, 0)
+        if status:
+            raise OSError(f"Windows HID enumeration failed ({status}).")
+        interfaces = c.create_unicode_buffer(max(size.value, 1))
+        status = config.CM_Get_Device_Interface_ListW(guid, None, interfaces, size, 0)
+        if status == 0:
+            return [path for path in interfaces[:].split("\0")
+                    if path.upper().startswith(r"\\?\HID#VID_1462&PID_3FA4#")]
+        if status != 0x1A:
+            raise OSError(f"Windows HID enumeration failed ({status}).")
+    raise OSError("The HID interface list changed during enumeration.")
+
+
 @contextmanager
 def open_monitor():
-    result = subprocess.run([PNPUTIL, "/enum-interfaces", "/enabled", "/class", HID_CLASS],
-                            capture_output=True, check=True, timeout=8,
-                            creationflags=subprocess.CREATE_NO_WINDOW)
-    paths = re.findall(rb"\\\\\?\\HID#VID_1462&PID_3FA4#[^\r\n]+", result.stdout, re.I)
+    paths = monitor_paths()
     if not paths:
         raise MonitorConnectionError("disconnected", "The monitor USB control interface is disconnected.")
     if len(paths) != 1:
         raise MonitorConnectionError("multiple", "More than one monitor USB control interface is connected.")
     with monitor_lock():
         try:
-            handle = win.CreateFile(paths[0].strip().decode("ascii"), 0xC0000000, 3, 0, 3, 0x40000000, 0)
+            handle = win.CreateFile(paths[0], 0xC0000000, 3, 0, 3, 0x40000000, 0)
         except OSError as error:
             if error.winerror in (2, 3, 6, 1167):
                 raise MonitorConnectionError("disconnected", "The monitor USB control interface disconnected.") from error
