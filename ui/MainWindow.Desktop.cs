@@ -303,6 +303,11 @@ public partial class MainWindow
             displays.Length > 0 ? Math.Max(0, selectedDisplay) : -1);
         Put(Row(body, "Target display"), target, 1);
 
+        var savedRow = Row(body, "Saved layouts");
+        var savedPicker = Choose("Saved layout", [], -1);
+        var savedActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        savedActions.Children.Add(savedPicker);
+        Put(savedRow, savedActions, 1);
         var tiles = new UniformGrid { Columns = 6, Margin = new Thickness(-3, 8, -3, 8) };
         tiles.SizeChanged += (_, e) => tiles.Columns = e.NewSize.Width >= 620 ? 6 : e.NewSize.Width >= 382 ? 4 : 3;
         body.Children.Add(tiles);
@@ -338,10 +343,27 @@ public partial class MainWindow
         body.Children.Add(placementFeedback);
         var clear = ActionButton("Clear assignments", () => Array.Clear(assignments));
         var apply = new Button { Content = "Apply layout", VerticalAlignment = VerticalAlignment.Center };
+
+
+
+        var library = ReadLayoutLibrary();
+        var saveLayout = new Button { Content = "Save layout…" };
+        var loadLayout = new Button { Content = "Load" };
+        var deleteLayout = new Button { Content = "Delete…" };
+        var refresh = ActionButton("Refresh windows", UpdateWindows);
         apply.Click += async (_, _) => await ApplyLayout();
         clear.Click += (_, _) => UpdateAssignments();
-        var refresh = ActionButton("Refresh windows", UpdateWindows);
-        foreach (var button in new[] { refresh, clear, apply })
+        saveLayout.Click += (_, _) => SaveLayout();
+        loadLayout.Click += (_, _) => LoadLayout();
+        deleteLayout.Click += (_, _) => DeleteLayout();
+        foreach (var action in new[] { loadLayout, deleteLayout })
+        {
+            action.Margin = new Thickness(4, 0, 0, 0);
+            savedActions.Children.Add(action);
+        }
+        savedPicker.SelectionChanged += (_, _) => loadLayout.IsEnabled = deleteLayout.IsEnabled = savedPicker.SelectedIndex >= 0;
+        SyncLibrary(null);
+        foreach (var button in new[] { refresh, clear, saveLayout, apply })
         {
             button.Margin = new Thickness(8, 3, 0, 0);
             footer.Children.Add(button);
@@ -393,6 +415,69 @@ public partial class MainWindow
             }
         };
         UpdateWindows();
+
+        void SyncLibrary(string? select)
+        {
+            savedPicker.ItemsSource = library.Keys.Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
+            savedPicker.SelectedItem = select;
+            savedRow.Visibility = library.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            loadLayout.IsEnabled = deleteLayout.IsEnabled = savedPicker.SelectedIndex >= 0;
+        }
+
+        void SaveLayout()
+        {
+            if (target.SelectedIndex < 0) return;
+            var handles = assignments.Take(presets[shape].Length).ToArray();
+            var apps = handles.Select(handle => handle == IntPtr.Zero ? null : DesktopSettings.ApplicationPath(handle)).ToArray();
+            if (handles.Where((handle, index) => handle != IntPtr.Zero && apps[index] == null).Any())
+            {
+                Report("One of the assigned apps is unavailable. Refresh windows and choose it again.", true);
+                return;
+            }
+            var name = AskName("Save window layout", "Layout name", "", candidate => !library.ContainsKey(candidate));
+            if (name is null) return;
+            var updated = new Dictionary<string, SavedWindowLayout>(library, StringComparer.OrdinalIgnoreCase)
+            { [name] = new(shape, displays[target.SelectedIndex].DeviceName, apps) };
+            if (!StoreLayoutLibrary(updated)) return;
+            library = updated;
+            SyncLibrary(name);
+            Report($"Saved {name}");
+        }
+
+        void LoadLayout()
+        {
+            if (savedPicker.SelectedItem is not string name || !library.TryGetValue(name, out var saved)) return;
+            windows = DesktopSettings.OpenWindows(window).ToArray();
+            var candidates = windows.Select(item => (item.Handle, Path: DesktopSettings.ApplicationPath(item.Handle))).ToArray();
+            Array.Clear(assignments);
+            shape = saved.Shape;
+            selectedZone = 0;
+            int missing = 0;
+            for (int zone = 0; zone < saved.Apps.Length; zone++)
+            {
+                if (saved.Apps[zone] is not string path) continue;
+                assignments[zone] = candidates.FirstOrDefault(item => StringComparer.OrdinalIgnoreCase.Equals(path, item.Path) &&
+                    !assignments.Contains(item.Handle)).Handle;
+                if (assignments[zone] == IntPtr.Zero) missing++;
+            }
+            var display = Array.FindIndex(displays, item => item.DeviceName == saved.Display);
+            target.SelectedIndex = display;
+            BuildPreview();
+            var feedback = missing == 0 ? $"Loaded {name}." : $"Loaded {name}. {missing} assigned app window(s) unavailable.";
+            if (display < 0) feedback += " Choose a target display before applying.";
+            Report(feedback);
+        }
+
+        void DeleteLayout()
+        {
+            if (savedPicker.SelectedItem is not string name || MessageBox.Show(this, $"Delete {name}?", "Delete layout",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            var updated = new Dictionary<string, SavedWindowLayout>(library, StringComparer.OrdinalIgnoreCase);
+            updated.Remove(name);
+            if (!StoreLayoutLibrary(updated)) return;
+            library = updated;
+            SyncLibrary(null);
+        }
 
         async Task ApplyLayout()
         {
@@ -456,6 +541,7 @@ public partial class MainWindow
             zoneButtons.Clear();
             if (target.SelectedIndex < 0)
             {
+                saveLayout.IsEnabled = false;
                 frame.Child = Text("Windows did not report any displays.", 13, "Muted");
                 apply.IsEnabled = clear.IsEnabled = picker.IsEnabled = false;
                 return;
@@ -517,7 +603,7 @@ public partial class MainWindow
                 button.ToolTip = title is null ? $"Assign a window to zone {label}" : $"Zone {label} · {title}";
             }
             clear.IsEnabled = assignments.Any(handle => handle != IntPtr.Zero);
-            apply.IsEnabled = clear.IsEnabled && target.SelectedIndex >= 0;
+            saveLayout.IsEnabled = apply.IsEnabled = clear.IsEnabled && target.SelectedIndex >= 0;
         }
     }
 
