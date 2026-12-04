@@ -81,11 +81,6 @@ public partial class MainWindow : Window
                 Search.Clear();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Escape && MonitorPage.Visibility == Visibility.Visible)
-            {
-                CloseMonitorPreview();
-                e.Handled = true;
-            }
             else if (e.Key == Key.Escape && serialRemask.IsEnabled)
             {
                 MaskSerial();
@@ -248,7 +243,6 @@ public partial class MainWindow : Window
 
     private void Navigate(Page destination)
     {
-        CloseMonitorPreview();
         page = destination;
         if (navigation[page.Name].Group is { } group)
             group.IsExpanded = true;
@@ -261,28 +255,6 @@ public partial class MainWindow : Window
     }
 
     private void Refresh_Click(object sender, RoutedEventArgs e) => RefreshConnection();
-
-    private void MonitorPreview_Click(object sender, RoutedEventArgs e)
-    {
-        if (MonitorPage.Visibility == Visibility.Visible)
-        {
-            CloseMonitorPreview();
-            return;
-        }
-        MonitorPage.Content ??= DevicePreview.Explore(CloseMonitorPreview);
-        MonitorPage.Visibility = Visibility.Visible;
-        Viewport.Visibility = Visibility.Hidden;
-        UpdateNavigation();
-    }
-
-    private void CloseMonitorPreview()
-    {
-        if (MonitorPage.Visibility != Visibility.Visible)
-            return;
-        MonitorPage.Visibility = Visibility.Collapsed;
-        Viewport.Visibility = Visibility.Visible;
-        UpdateNavigation();
-    }
 
     internal void RefreshConnection()
     {
@@ -343,8 +315,6 @@ public partial class MainWindow : Window
         if (PageBody is null)
             return;
         SearchClear.Visibility = Search.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (Search.Text.Length > 0)
-            CloseMonitorPreview();
         Render();
         Viewport.ScrollToTop();
     }
@@ -544,7 +514,7 @@ public partial class MainWindow : Window
     {
         foreach (var (name, (button, marker, _)) in navigation)
         {
-            var active = name == page.Name && Search.Text.Trim().Length == 0 && MonitorPage.Visibility != Visibility.Visible;
+            var active = name == page.Name && Search.Text.Trim().Length == 0;
             button.Tag = active ? "Selected" : null;
             button.Background = active ? Brush("NavigationSelection") : Brushes.Transparent;
             marker.Background = active ? Brush("Accent") : Brushes.Transparent;

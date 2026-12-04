@@ -34,11 +34,6 @@
         <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="10,8,8,3">
           <StackPanel>
             <DockPanel>
-              <Button DockPanel.Dock="Right" Click="MonitorPreview_Click" Width="28" MinHeight="28" Padding="0"
-                      Background="Transparent" BorderBrush="Transparent" ToolTip="Monitor photos"
-                      ToolTipService.Placement="Top" AutomationProperties.Name="Monitor photos">
-                <TextBlock Text="&#xE7F8;" FontFamily="Segoe MDL2 Assets" FontSize="13"/>
-              </Button>
               <Button x:Name="RefreshButton" DockPanel.Dock="Right" Click="Refresh_Click" VerticalAlignment="Center"
                       Width="28" MinHeight="28" Padding="0" Background="Transparent" BorderBrush="Transparent"
                       ToolTip="Refresh monitor settings (F5)" ToolTipService.Placement="Top"
@@ -90,7 +85,6 @@
           <StackPanel x:Name="PageBody"/>
         </StackPanel>
       </ScrollViewer>
-      <ContentControl x:Name="MonitorPage" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
       <Border x:Name="StatusArea" Grid.Row="1" Visibility="Collapsed" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="34,8">
         <TextBlock x:Name="Status" Foreground="{DynamicResource Muted}"
                    VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
