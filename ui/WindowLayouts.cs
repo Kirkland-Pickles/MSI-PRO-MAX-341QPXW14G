@@ -35,9 +35,9 @@ internal static class WindowLayouts
     public static bool TryGet(string name, out Rect[] zones) =>
         Presets.TryGetValue(name, out zones!) || LegacyPresets.TryGetValue(name, out zones!);
 
-    public static PixelRect Place(Rect zone, PixelRect area) => new(
-        (int)(area.Left + area.Width * zone.Left), (int)(area.Top + area.Height * zone.Top),
-        (int)(area.Width * zone.Width), (int)(area.Height * zone.Height));
+    public static PixelRect Place(Rect zone, PixelRect area) => PixelRect.FromLTRB(
+        area.Left + (int)Math.Round(area.Width * zone.Left), area.Top + (int)Math.Round(area.Height * zone.Top),
+        area.Left + (int)Math.Round(area.Width * zone.Right), area.Top + (int)Math.Round(area.Height * zone.Bottom));
 
 }
 

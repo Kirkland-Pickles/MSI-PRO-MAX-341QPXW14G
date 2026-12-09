@@ -1,3 +1,3 @@
 # TODO
 
-- Investigate why applying window layouts fails, including whether administrator access affects placement.
+- Verify window placement against an elevated app through the UAC prompt and across displays with different scaling.

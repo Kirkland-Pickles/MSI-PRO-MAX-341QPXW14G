@@ -192,8 +192,15 @@ public partial class MainWindow
         var windows = ResolveSavedWindows(saved, DesktopSettings.OpenWindows(new WindowInteropHelper(this).Handle));
         if (windows.All(handle => handle == IntPtr.Zero))
             throw new InvalidOperationException("Open the layout’s assigned apps first.");
-        var issues = await DesktopSettings.ArrangeAsync(windows, saved.Shape, display);
-        Report(issues.Any(issue => issue is not null) ? "Some windows could not be placed. Open Window layouts for details." : $"Applied {name}",
-            issues.Any(issue => issue is not null));
+        var issues = await PlaceLayoutAsync(windows, saved.Shape, display);
+        var failure = issues.FirstOrDefault(issue => issue is not null);
+        int assigned = saved.Apps.Count(path => path is not null);
+        int placed = windows.Where((window, zone) => window != IntPtr.Zero && issues[zone] is null).Count();
+        if (failure is not null)
+            Report($"{placed} of {assigned} windows placed. {failure.Message}", true);
+        else if (placed < assigned)
+            Report($"{placed} of {assigned} windows placed. Some assigned apps are closed.", true);
+        else
+            Report($"Applied {name}");
     }
 }

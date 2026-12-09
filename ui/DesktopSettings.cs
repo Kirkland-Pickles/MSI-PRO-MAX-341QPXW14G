@@ -8,7 +8,6 @@ using System.Text;
 using System.Text.Json;
 using System.Windows.Input;
 using Forms = System.Windows.Forms;
-using PixelRect = System.Drawing.Rectangle;
 
 namespace MonitorControl;
 
@@ -303,64 +302,7 @@ internal static partial class DesktopSettings
         return QueryFullProcessImageName(process, 0, path, ref length) ? path.ToString() : null;
     }
 
-    public static async Task<WindowPlacementIssue?[]> ArrangeAsync(IReadOnlyList<IntPtr> windows, string layout, Forms.Screen display)
-    {
-        var area = display.WorkingArea;
-        if (!WindowLayouts.TryGet(layout, out var zones) || windows.Count != zones.Length)
-            throw new InvalidOperationException("The display layout changed. Select the layout again.");
-        var results = new WindowPlacementIssue?[windows.Count];
-        for (int zone = 0; zone < windows.Count; zone++)
-        {
-            var window = windows[zone];
-            if (window == IntPtr.Zero)
-                continue;
-            var target = WindowLayouts.Place(zones[zone], area);
-            results[zone] = await Task.Run(() => PlaceWindow(window, target));
-        }
-        return results;
-    }
-
     internal static uint WindowOwner(IntPtr window) => GetWindowThreadProcessId(window, out uint owner) != 0 ? owner : 0;
-
-    private static WindowPlacementIssue? PlaceWindow(IntPtr window, PixelRect target)
-    {
-        const int restore = 9, showNormal = 1, thickFrame = 0x00040000;
-        var owner = WindowOwner(window);
-        if (owner == 0)
-            return new("The window closed. Refresh the window list.");
-        if (IsIconic(window))
-            ShowWindow(window, restore);
-
-        var current = window;
-        while (current != IntPtr.Zero)
-        {
-            if (IsHungAppWindow(current))
-                return new("This window is not responding.");
-            var parent = GetParent(current);
-            bool hasVisibleParent = parent != IntPtr.Zero && parent != GetShellWindow() && IsWindowVisible(parent);
-            bool wasMaximized = IsZoomed(current);
-            Thread.Sleep(100);
-            ShowWindow(current, showNormal);
-            if (!GetWindowRect(current, out var bounds))
-                return new("The window closed. Refresh the window list.");
-            var width = bounds.Right - bounds.Left;
-            var height = bounds.Bottom - bounds.Top;
-            if ((GetWindowLongW(current, -16) & thickFrame) != 0)
-            {
-                width = !hasVisibleParent || wasMaximized ? target.Width : Math.Min(width, target.Width);
-                height = !hasVisibleParent || wasMaximized ? target.Height : Math.Min(height, target.Height);
-            }
-            if (!MoveWindow(current, target.Left, target.Top, width, height, true) ||
-                IsIconic(current) || IsZoomed(current))
-            {
-                return IsElevatedProcess(owner) ? new("Windows restricted access to this window.", true) :
-                    new("Windows could not place this window.");
-            }
-            current = hasVisibleParent ? parent : IntPtr.Zero;
-        }
-        SetForegroundWindow(window);
-        return null;
-    }
 
     private static bool IsElevatedProcess(uint owner)
     {
@@ -369,13 +311,6 @@ internal static partial class DesktopSettings
             return false;
         using (token)
             return GetTokenInformation(token, 20, out int elevated, sizeof(int), out _) && elevated != 0;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WindowRect
-    {
-        public int Left, Top, Right, Bottom;
-
     }
 
     private static bool IsCloaked(IntPtr window) => DwmGetWindowAttribute(window, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
@@ -400,12 +335,8 @@ internal static partial class DesktopSettings
     [DllImport("user32")] internal static extern bool IsIconic(IntPtr window);
     [DllImport("user32")] private static extern bool IsZoomed(IntPtr window);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int maxCount);
-    [DllImport("user32")] private static extern bool ShowWindow(IntPtr window, int command);
-    [DllImport("user32")] private static extern IntPtr GetParent(IntPtr window);
     [DllImport("user32")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32")] private static extern bool IsHungAppWindow(IntPtr window);
-    [DllImport("user32")] private static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool repaint);
-    [DllImport("user32")] private static extern bool GetWindowRect(IntPtr window, out WindowRect bounds);
     [DllImport("kernel32")] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint processId);
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, StringBuilder path, ref uint length);

@@ -60,7 +60,7 @@ internal static class ElevatedLayout
                 return InvalidRequest;
             var windows = request.Windows.Select((value, zone) => request.Owners[zone] != 0 &&
                 DesktopSettings.WindowOwner((IntPtr)value) == request.Owners[zone] ? (IntPtr)value : IntPtr.Zero).ToArray();
-            var issues = await DesktopSettings.ArrangeAsync(windows, request.Layout, display);
+            var issues = await DesktopSettings.ArrangeAsync(windows, request.Layout, display, request.Owners);
             int failed = 0;
             for (int index = 0; index < windows.Length; index++)
                 if (request.Windows[index] != 0 && (windows[index] == IntPtr.Zero || issues[index] is not null))

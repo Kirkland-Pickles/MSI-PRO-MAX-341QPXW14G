@@ -20,6 +20,7 @@ public partial class MainWindow
     private readonly DispatcherTimer appLinkTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private bool readingGKey;
     private bool gKeyWasPressed;
+    private bool applyingWindowLayout;
 
     private static readonly string[] ShortcutActions = ["Increase brightness", "Decrease brightness", "Switch input source",
         "Toggle refresh rate indicator", "Start timer", "Stop timer", "Open quick access"];
@@ -478,13 +479,7 @@ public partial class MainWindow
             try
             {
                 var display = displays[target.SelectedIndex];
-                var owners = selected.Select(DesktopSettings.WindowOwner).ToArray();
-                var results = await DesktopSettings.ArrangeAsync(selected, shape, display);
-                if (results.Any(result => result?.NeedsElevation == true))
-                {
-                    Report("Waiting for Windows permission to place the remaining windows…");
-                    await ElevatedLayout.RetryAsync(selected, owners, shape, display, results);
-                }
+                var results = await PlaceLayoutAsync(selected, shape, display);
                 var details = results.Select((reason, index) => (reason, index)).Where(result => result.reason is not null)
                     .Select(result => $"Zone {result.index + 1} · {windows.FirstOrDefault(item => item.Handle == selected[result.index]).Name ?? "Window"}\n{result.reason!.Message}")
                     .ToArray();
@@ -619,6 +614,28 @@ public partial class MainWindow
     private sealed record WindowChoice(IntPtr Handle, string Name)
     {
         public override string ToString() => Name;
+    }
+
+    private async Task<WindowPlacementIssue?[]> PlaceLayoutAsync(IntPtr[] windows, string shape, Forms.Screen display)
+    {
+        if (applyingWindowLayout)
+            throw new InvalidOperationException("A window layout is already being applied.");
+        applyingWindowLayout = true;
+        try
+        {
+            var owners = windows.Select(DesktopSettings.WindowOwner).ToArray();
+            var issues = await DesktopSettings.ArrangeAsync(windows, shape, display, owners);
+            if (issues.Any(issue => issue?.NeedsElevation == true))
+            {
+                Report("Waiting for Windows permission to move administrator windows…");
+                await ElevatedLayout.RetryAsync(windows, owners, shape, display, issues);
+            }
+            return issues;
+        }
+        finally
+        {
+            applyingWindowLayout = false;
+        }
     }
 
     private void ExecuteWindows(Action action)
