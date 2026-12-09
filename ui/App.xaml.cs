@@ -35,6 +35,7 @@ public partial class App : Application
             window.StartInTray();
         else
             window.Show();
+        _ = window.CheckForUpdateAsync();
     }
 
     protected override void OnExit(ExitEventArgs e)
