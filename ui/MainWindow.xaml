@@ -3,9 +3,21 @@
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
   Title="Open Monitor Control" Icon="{DynamicResource MonitorIcon}" Width="1500" Height="1020" MinWidth="760" MinHeight="530"
-  Style="{StaticResource {x:Type Window}}" WindowStartupLocation="CenterScreen">
+  Style="{StaticResource {x:Type Window}}" WindowStyle="None" WindowStartupLocation="CenterScreen">
+  <Window.Resources>
+    <Style x:Key="CaptionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Width" Value="46"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+      <Setter Property="FontSize" Value="10"/>
+      <Setter Property="Cursor" Value="Arrow"/>
+    </Style>
+  </Window.Resources>
   <shell:WindowChrome.WindowChrome>
-    <shell:WindowChrome CaptionHeight="48" GlassFrameThickness="-1" ResizeBorderThickness="6" CornerRadius="0"/>
+    <shell:WindowChrome CaptionHeight="48" GlassFrameThickness="-1" ResizeBorderThickness="6" CornerRadius="0" UseAeroCaptionButtons="False"/>
   </shell:WindowChrome.WindowChrome>
   <Grid x:Name="ShellBackdrop" Background="{DynamicResource WindowBackdrop}">
     <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
@@ -35,6 +47,29 @@
                 FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Background="Transparent" BorderBrush="Transparent" MinHeight="24"
                 Margin="1,0" Padding="0" HorizontalContentAlignment="Center" AutomationProperties.Name="Clear search"/>
       </Grid>
+      <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top"
+                  Margin="0,6,6,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+        <Button x:Name="MinimizeCaption" Click="MinimizeWindow_Click" Style="{StaticResource CaptionButton}"
+                Content="&#xE921;" ToolTip="Minimize" AutomationProperties.Name="Minimize"/>
+        <Button x:Name="MaximizeCaption" Click="ToggleMaximized_Click">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource CaptionButton}">
+              <Setter Property="Content" Value="&#xE922;"/>
+              <Setter Property="ToolTip" Value="Maximize"/>
+              <Setter Property="AutomationProperties.Name" Value="Maximize"/>
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+                  <Setter Property="Content" Value="&#xE923;"/>
+                  <Setter Property="ToolTip" Value="Restore down"/>
+                  <Setter Property="AutomationProperties.Name" Value="Restore down"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+        <Button x:Name="CloseCaption" Click="CloseWindow_Click" Style="{StaticResource CaptionButton}"
+                Content="&#xE8BB;" ToolTip="Close" AutomationProperties.Name="Close"/>
+      </StackPanel>
     </Grid>
     <Border Grid.Row="1">
       <DockPanel Margin="4,4,6,8">
