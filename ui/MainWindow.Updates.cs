@@ -8,8 +8,8 @@ namespace MonitorControl;
 
 public partial class MainWindow
 {
-    private const string GitHubProfile = "https://github.com/Kirkland-Pickles";
     private const string Repository = "Kirkland-Pickles/MSI-PRO-MAX-341QPXW14G";
+    private const string RepositoryUrl = $"https://github.com/{Repository}";
     private string? updateUrl;
 
     internal async Task CheckForUpdateAsync()
@@ -22,7 +22,7 @@ public partial class MainWindow
             var installed = typeof(MainWindow).Assembly.GetName().Version;
             if (!closed && installed is not null && release?.Tag is { } tag && IsNewerRelease(tag, installed))
             {
-                updateUrl = $"https://github.com/{Repository}/releases/tag/{Uri.EscapeDataString(tag)}";
+                updateUrl = $"{RepositoryUrl}/releases/tag/{Uri.EscapeDataString(tag)}";
                 UpdateNotice.ToolTip = $"View {tag} on GitHub";
                 UpdateNotice.Visibility = Visibility.Visible;
             }
@@ -36,7 +36,7 @@ public partial class MainWindow
     private static Version Normalize(Version version) => new(version.Major, version.Minor,
         Math.Max(0, version.Build), Math.Max(0, version.Revision));
 
-    private void OpenGitHub_Click(object sender, RoutedEventArgs e) => ExecuteWindows(() => DesktopSettings.Open(GitHubProfile));
+    private void OpenGitHub_Click(object sender, RoutedEventArgs e) => ExecuteWindows(() => DesktopSettings.Open(RepositoryUrl));
 
     private void OpenRelease_Click(object sender, RoutedEventArgs e)
     {
