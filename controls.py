@@ -188,6 +188,12 @@ def run_action(handle, action):
     return decode(settings_report(handle)), availability(behavior_report(handle))
 
 
+def with_exclusive_guides(changes, current):
+    if any(changes.get(guide, 0) for guide in GUIDES):
+        return {guide: 0 for guide in GUIDES if current[guide] is not None} | changes
+    return changes
+
+
 def apply(handle, changes, *, route=None, routes=None):
     if route is not None:
         source, upstream = route
@@ -209,7 +215,8 @@ def apply(handle, changes, *, route=None, routes=None):
     for name in changes:
         if current[name] is None:
             raise ValueError(f"{name} is unavailable in the current mode.")
-    if all(current[name] == value for name, value in changes.items()):
+    verify = with_exclusive_guides(changes, current)
+    if all(current[name] == value for name, value in verify.items()):
         return current
     enabled = availability(behavior_report(handle))
     blocked = [name for name, value in changes.items() if current[name] != value and
@@ -217,9 +224,6 @@ def apply(handle, changes, *, route=None, routes=None):
                 changes.get(DEPENDENT_CONTROLS[name], current[DEPENDENT_CONTROLS[name]]) != 1)]
     if blocked:
         raise ValueError("Unavailable in the current monitor mode: " + ", ".join(blocked))
-    verify = changes
-    if any(changes.get(guide, 0) for guide in GUIDES):
-        verify = {guide: 0 for guide in GUIDES if current[guide] is not None} | changes
     payload_changes = verify
     for prefix, fields in POSITION_FIELDS.items():
         if changes.get(prefix + "ShowOn") == 4 and all(current[key] is not None and 0 <= current[key] <= 9 for key in fields):

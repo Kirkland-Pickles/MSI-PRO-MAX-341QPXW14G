@@ -9,9 +9,18 @@ namespace MonitorControl;
 internal sealed record WorkerRuntime(string Directory, string Executable, bool UseLauncher)
 {
     private const string ResourceName = "MonitorControl.Worker.zip";
-    private static readonly Lazy<Task<WorkerRuntime>> Runtime = new(() => Task.Run(Load));
+    private static readonly Lock RuntimeLock = new();
+    private static Task<WorkerRuntime>? runtime;
 
-    public static Task<WorkerRuntime> GetAsync() => Runtime.Value;
+    public static Task<WorkerRuntime> GetAsync()
+    {
+        lock (RuntimeLock)
+        {
+            if (runtime is null or { IsFaulted: true } or { IsCanceled: true })
+                runtime = Task.Run(Load);
+            return runtime;
+        }
+    }
 
     public ProcessStartInfo StartInfo(string script)
     {
@@ -49,43 +58,59 @@ internal sealed record WorkerRuntime(string Directory, string Executable, bool U
             "OpenMonitorControl", "worker");
         var destination = Path.Combine(cache, fingerprint);
         using var archive = new ZipArchive(bundle, ZipArchiveMode.Read);
-        if (!MatchesArchive(archive, destination))
+        if (System.IO.Directory.Exists(destination))
         {
-            if (System.IO.Directory.Exists(destination))
-                destination += "-" + Guid.NewGuid().ToString("N");
-            var staging = Path.Combine(cache, ".staging-" + Guid.NewGuid().ToString("N"));
-            System.IO.Directory.CreateDirectory(staging);
-            try
-            {
-                archive.ExtractToDirectory(staging);
-                try { System.IO.Directory.Move(staging, destination); }
-                catch (IOException) when (MatchesArchive(archive, destination)) { }
-            }
-            finally
-            {
-                if (System.IO.Directory.Exists(staging))
-                    System.IO.Directory.Delete(staging, recursive: true);
-            }
+            if (MatchesArchive(archive, destination))
+                return Bundled(destination);
+            foreach (var candidate in System.IO.Directory.EnumerateDirectories(cache, fingerprint + "-*"))
+                if (MatchesArchive(archive, candidate))
+                    return Bundled(candidate);
+            destination += "-" + Guid.NewGuid().ToString("N");
         }
-        return new(destination, Path.Combine(destination, "python.exe"), false);
+        return Extract(archive, cache, destination);
+    }
+
+    private static WorkerRuntime Bundled(string path) => new(path, Path.Combine(path, "python.exe"), false);
+
+    private static WorkerRuntime Extract(ZipArchive archive, string cache, string destination)
+    {
+        var staging = Path.Combine(cache, ".staging-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(staging);
+        try
+        {
+            archive.ExtractToDirectory(staging);
+            try { System.IO.Directory.Move(staging, destination); }
+            catch (IOException) when (MatchesArchive(archive, destination)) { }
+            return Bundled(destination);
+        }
+        finally
+        {
+            if (System.IO.Directory.Exists(staging))
+                System.IO.Directory.Delete(staging, recursive: true);
+        }
     }
 
     private static bool MatchesArchive(ZipArchive archive, string directory)
     {
-        if (!System.IO.Directory.Exists(directory))
-            return false;
-        foreach (var entry in archive.Entries)
+        try
         {
-            if (string.IsNullOrEmpty(entry.Name))
-                continue;
-            var file = new FileInfo(Path.Combine(directory, entry.FullName));
-            if (!file.Exists || file.Length != entry.Length)
-                return false;
-            using var written = file.OpenRead();
-            using var original = entry.Open();
-            if (!SHA256.HashData(written).AsSpan().SequenceEqual(SHA256.HashData(original)))
-                return false;
+            foreach (var entry in archive.Entries)
+            {
+                if (string.IsNullOrEmpty(entry.Name))
+                    continue;
+                var file = new FileInfo(Path.Combine(directory, entry.FullName));
+                if (!file.Exists || file.Length != entry.Length)
+                    return false;
+                using var written = file.OpenRead();
+                using var original = entry.Open();
+                if (!SHA256.HashData(written).AsSpan().SequenceEqual(SHA256.HashData(original)))
+                    return false;
+            }
+            return true;
         }
-        return true;
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }

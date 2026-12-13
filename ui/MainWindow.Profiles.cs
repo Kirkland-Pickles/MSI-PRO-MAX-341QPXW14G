@@ -221,7 +221,8 @@ public partial class MainWindow
             return;
         try
         {
-            var file = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(dialog.FileName));
+            var file = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(dialog.FileName),
+                new JsonSerializerOptions { AllowDuplicateProperties = false });
             JsonElement[] profiles = [file];
             if (file.ValueKind == JsonValueKind.Object && file.TryGetProperty("format", out var format) &&
                 format.ValueKind == JsonValueKind.String && format.GetString() == ProfileCollectionFormat)
@@ -350,13 +351,21 @@ public partial class MainWindow
                     snapshot is not null && (!snapshot.Limits.TryGetValue(key, out var range) || value < range[0] || value > range[1]))
                     throw new JsonException($"Invalid saved setting: {key} ({value}).");
             }
+            ValidateGuides(saved);
             return (saved, profile);
         }
         var values = profile.Deserialize<Dictionary<string, int>>();
         if (values is null || values.Count == 0 || values.Any(pair =>
             snapshot is null || !snapshot.Limits.TryGetValue(pair.Key, out var limits) || pair.Value < limits[0] || pair.Value > limits[1]))
             throw new JsonException("The profile contains an unsupported setting or value.");
+        ValidateGuides(values);
         return (values, null);
+    }
+
+    private static void ValidateGuides(Dictionary<string, int> settings)
+    {
+        if (Settings.CompositionGuides.Count(key => settings.GetValueOrDefault(key) > 0) > 1)
+            throw new JsonException("The profile enables more than one composition guide.");
     }
 
 }

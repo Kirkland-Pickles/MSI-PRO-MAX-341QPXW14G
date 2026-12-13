@@ -25,6 +25,7 @@ public partial class MainWindow
                 updateUrl = $"{RepositoryUrl}/releases/tag/{Uri.EscapeDataString(tag)}";
                 UpdateNotice.ToolTip = $"View {tag} on GitHub";
                 UpdateNotice.Visibility = Visibility.Visible;
+                ContentPanel.Margin = new Thickness(34, 24, 34, 56);
             }
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException) { }

@@ -19,6 +19,7 @@ internal sealed class QuickAccess : IDisposable
     private readonly TextBlock status = new();
     private readonly TextBlock connection = new();
     private readonly Dictionary<string, Action<int?>> editors = new();
+    private System.Drawing.Point anchor;
     private bool disposed;
 
     public QuickAccess(MainWindow settings)
@@ -32,7 +33,12 @@ internal sealed class QuickAccess : IDisposable
             Background = Brushes.Transparent, Topmost = true,
             Style = (Style)Application.Current.FindResource(typeof(Window))
         };
-        panel.Deactivated += (_, _) => panel.Hide();
+        panel.Deactivated += (_, _) => { if (!disposed) Hide(); };
+        panel.SizeChanged += (_, _) =>
+        {
+            if (panel.IsVisible && panel.Opacity > 0)
+                PositionPanel();
+        };
         panel.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -106,23 +112,28 @@ internal sealed class QuickAccess : IDisposable
             return;
         }
         Rebuild();
-        var pointer = Forms.Cursor.Position;
-        var area = Forms.Screen.FromPoint(pointer).WorkingArea;
+        anchor = Forms.Cursor.Position;
         panel.Opacity = 0;
         panel.Show();
         panel.UpdateLayout();
+        PositionPanel();
+        panel.Opacity = 1;
+        FluentMotion.Enter((FrameworkElement)panel.Content);
+        panel.Activate();
+        settings.RefreshQuickAccess();
+    }
+
+    private void PositionPanel()
+    {
+        var area = Forms.Screen.FromPoint(anchor).WorkingArea;
         var handle = new WindowInteropHelper(panel).Handle;
         int dpi = (int)GetDpiForWindow(handle);
         var scale = Math.Max(dpi, 96) / 96d;
         int width = (int)Math.Ceiling(panel.ActualWidth * scale);
         int height = (int)Math.Ceiling(panel.ActualHeight * scale);
-        var x = Math.Clamp(pointer.X - width / 2, area.Left + 8, Math.Max(area.Left + 8, area.Right - width - 8));
-        var y = pointer.Y < area.Top ? area.Top + 8 : Math.Max(area.Top + 8, area.Bottom - height - 8);
+        var x = Math.Clamp(anchor.X - width / 2, area.Left + 8, Math.Max(area.Left + 8, area.Right - width - 8));
+        var y = anchor.Y < area.Top ? area.Top + 8 : Math.Max(area.Top + 8, area.Bottom - height - 8);
         SetWindowPos(handle, IntPtr.Zero, x, y, 0, 0, 0x0015);
-        panel.Opacity = 1;
-        FluentMotion.Enter((FrameworkElement)panel.Content);
-        panel.Activate();
-        settings.RefreshQuickAccess();
     }
 
     public void Hide()

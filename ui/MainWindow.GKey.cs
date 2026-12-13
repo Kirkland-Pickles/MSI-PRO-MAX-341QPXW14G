@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
@@ -21,7 +20,7 @@ public partial class MainWindow
         var card = Card("G Key");
         var row = Row(card, "Action", subtitle: "Runs when you press the monitor’s G Key while this app is in the tray.");
         var actions = new[] { "Off", "Monitor setting", "Picture mode", "Named preset", "Saved window layout", "Monitor action", "Windows action", "Open an app" }
-            .Concat(GKeyActions.Skip(1)).Distinct().ToArray();
+            .Concat(GKeyActions.Skip(1)).ToArray();
         var initial = preferences.GKeyBinding?.Kind ?? preferences.GKey;
         var choice = Choose("G Key action", actions, Math.Max(0, Array.IndexOf(actions, initial)));
         Put(row, choice, 1);
@@ -83,7 +82,7 @@ public partial class MainWindow
             Put(Row(options, kind), target, 1);
             var valuePanel = new StackPanel();
             options.Children.Add(valuePanel);
-            var save = ActionButton("Save action", () => { });
+            var save = ActionButton("Save action");
             save.HorizontalAlignment = HorizontalAlignment.Right;
             Put(Row(options, "Assignment"), save, 1);
             int? value = null;
@@ -189,10 +188,11 @@ public partial class MainWindow
             throw new InvalidOperationException("The assigned window layout is unavailable.");
         var display = Forms.Screen.AllScreens.FirstOrDefault(screen => screen.DeviceName == saved.Display)
             ?? throw new InvalidOperationException("The saved layout’s display is unavailable.");
-        var windows = ResolveSavedWindows(saved, DesktopSettings.OpenWindows(new WindowInteropHelper(this).Handle));
+        var open = DesktopSettings.OpenWindows();
+        var windows = ResolveSavedWindows(saved, open);
         if (windows.All(handle => handle == IntPtr.Zero))
             throw new InvalidOperationException("Open the layout’s assigned apps first.");
-        var issues = await PlaceLayoutAsync(windows, saved.Shape, display);
+        var issues = await PlaceLayoutAsync(windows, saved.Shape, display, open);
         var failure = issues.FirstOrDefault(issue => issue is not null);
         int assigned = saved.Apps.Count(path => path is not null);
         int placed = windows.Where((window, zone) => window != IntPtr.Zero && issues[zone] is null).Count();

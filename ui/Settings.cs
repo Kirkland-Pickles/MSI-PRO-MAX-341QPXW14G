@@ -18,6 +18,7 @@ internal static class Settings
     };
     public static readonly int[] CreatorSlots = [0, 1, 8, 9, 10, 11, 12, 13, 14, 7];
 
+    public static readonly string[] CompositionGuides = ["StandardGuides", "GoldenRatio", "PhotographyGrids", "LayoutGrids"];
     public static readonly Page[] Pages =
     [
         new("Image", "", "E7F8",
@@ -66,7 +67,7 @@ internal static class Settings
             new("Monitor widgets", ["MSIWidgetImageHold", "MSIWidgetPomodorosOnOff", "MSIWidgetPomodorosWorkTime",
                 "MSIWidgetPomodorosBreakTime", "MSIWidgetKidsModeOnOff", "MSIWidgetKidsModeLearnTime",
                 "MSIWidgetKidsModeFunTime", "MSIWidgetProtectInform", "MSIWidgetShowcase"], "Timer & widgets"),
-            new("Composition guides", ["StandardGuides", "GoldenRatio", "PhotographyGrids", "LayoutGrids"], "Composition guides")
+            new("Composition guides", CompositionGuides, "Composition guides")
         ]),
         new("General", "Set app, audio, and monitor power preferences.", "E713",
         [
@@ -189,9 +190,7 @@ internal static class Settings
         };
     }
 
-    public static bool IsToggle(string key) => key is not ("AICareActMode" or "HDMI2_1" or "PIPSubRatio" or
-        "ProtectNotice" or "AutoDimStartingSpeed" or "AutoDimReducingSpeed" or "SDRBrightness" or
-        "StaticScreenDetectionStartingIn" or "StaticScreenDetectionTimeRequired");
+    public static bool IsToggle(string key) => !Options.ContainsKey(key);
 
     public static bool IsNaviKey(string key) => key is "NaviKeyUp" or "NaviKeyDown" or "NavKeyLeft" or "NavKeyRight";
 
@@ -235,7 +234,7 @@ internal static class Settings
         ["ScreenSize"] = "Aspect ratio", ["ColorTemp"] = "Color temperature", ["DisplayHDR"] = "DisplayHDR",
         ["PBPLayOut"] = "Split layout", ["HDMI2_1"] = "HDMI compatibility", ["Information"] = "Info on screen",
         ["ProtectNotice"] = "Panel protection reminder", ["HDMICECOnOff"] = "HDMI-CEC",
-        ["DSCOnOff"] = "Display Stream Compression", ["RefreshRateOnOff"] = "Refresh rate counter",
+        ["RefreshRateOnOff"] = "Refresh rate counter",
         ["RefreshRateShowOn"] = "Counter position",
         ["SDRBrightness"] = "SDR brightness behavior", ["MColor"] = "M-Color", ["CornerUniformity"] = "Corner uniformity",
         ["DualGamutViewLeft"] = "Current gamut (left)", ["DualGamutViewRight"] = "Reference gamut (right)",
@@ -306,7 +305,7 @@ internal static class Settings
             return $"Level {value + 1}";
         if (key.StartsWith("TimerAdjTimer", StringComparison.Ordinal))
             return $"{value} {(key.EndsWith("Min") ? "min" : "s")}";
-        if (range is [0, 1] && key is not ("ProtectNotice" or "HDMI2_1" or "PIPSubRatio"))
+        if (range is [0, 1] && IsToggle(key))
             return value == 0 ? "Off" : "On";
         if (key is "Brightness" or "Contrast" or "AudioVolume")
             return $"{value}%";

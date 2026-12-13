@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MonitorControl;
 
@@ -10,6 +11,8 @@ internal sealed record MonitorRequest(Dictionary<string, int>? Changes = null, D
     Dictionary<string, int>? PictureMode = null, HdrCurveUpdate? HdrCurve = null, string? MonitorAction = null,
     PresetCapture? CapturePreset = null, string? PresetLabel = null)
 {
+    public bool SwitchesMode => PictureMode is not null || SavedMode is not null;
+
     public bool IsRefresh => Changes is null && Routes is null && !ReadProfiles && SavedMode is null && !GKey &&
         PictureMode is null && HdrCurve is null && MonitorAction is null && CapturePreset is null;
 }
@@ -30,7 +33,11 @@ internal sealed class MonitorConnectionException(string state, string message) :
 
 internal sealed class MonitorClient : IDisposable
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        IgnoreReadOnlyProperties = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault
+    };
     private readonly SemaphoreSlim channel = new(1);
     private Process? process;
     private bool disposed;
@@ -115,9 +122,9 @@ internal sealed class MonitorClient : IDisposable
                     worker.Kill(entireProcessTree: true);
             }
             catch (InvalidOperationException) { }
-            catch (Win32Exception error) when (worker.HasExited)
+            catch (Win32Exception error)
             {
-                Trace.TraceWarning("Monitor worker exited: {0}", error.Message);
+                Trace.TraceWarning("Could not stop monitor worker: {0}", error.Message);
             }
         }
     }

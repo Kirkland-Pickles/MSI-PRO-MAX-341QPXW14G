@@ -226,6 +226,9 @@ public partial class MainWindow
         return [new CustomPopupPlacement(new Point(x, y), PopupPrimaryAxis.None)];
     }
 
+    private bool PresetNameAvailable(string name, Guid? except = null) =>
+        preferences.Presets?.Any(item => item.Id != except && StringComparer.OrdinalIgnoreCase.Equals(item.Name, name)) != true;
+
     private void CaptureNamedPreset(string name, Guid? id = null)
     {
         name = name.Trim();
@@ -234,7 +237,7 @@ public partial class MainWindow
             return;
         if (string.IsNullOrWhiteSpace(name))
             return;
-        if (id is null && (preferences.Presets ?? []).Any(preset => StringComparer.OrdinalIgnoreCase.Equals(preset.Name, name)))
+        if (id is null && !PresetNameAvailable(name))
         {
             Report("That preset name is already in use. Choose another name or update the existing preset.", true);
             return;
@@ -251,7 +254,12 @@ public partial class MainWindow
         int existing = presets.FindIndex(preset => preset.Id == capture.Id);
         if (capture.Replacing && existing < 0)
             return;
-        var preset = new NamedPreset(capture.Id, capture.Name, profile);
+        if (existing < 0 && !PresetNameAvailable(capture.Name))
+        {
+            Report("That preset name is already in use. Choose another name or update the existing preset.", true);
+            return;
+        }
+        var preset = new NamedPreset(capture.Id, existing < 0 ? capture.Name : presets[existing].Name, profile);
         if (existing < 0)
             presets.Add(preset);
         else
@@ -271,8 +279,7 @@ public partial class MainWindow
 
     private void RenamePreset(NamedPreset preset)
     {
-        var name = AskName("Rename preset", "Preset name", preset.Name, candidate =>
-            preferences.Presets?.Any(item => item.Id != preset.Id && StringComparer.OrdinalIgnoreCase.Equals(item.Name, candidate)) != true);
+        var name = AskName("Rename preset", "Preset name", preset.Name, candidate => PresetNameAvailable(candidate, preset.Id));
         if (name is null || name == preset.Name) return;
         var presets = (preferences.Presets ?? []).Select(item => item.Id == preset.Id ? item with { Name = name } : item).ToList();
         if (SavePreferences(preferences with { Presets = presets }, presetsOnly: true))

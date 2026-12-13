@@ -13,6 +13,7 @@ namespace MonitorControl;
 
 internal sealed record GKeyBinding(string Kind, string Target, int? Value = null);
 internal sealed record Shortcut(uint Modifiers, uint Key, string Caption);
+internal readonly record struct OpenWindow(IntPtr Handle, uint Owner, string Name);
 internal sealed record WindowPlacementIssue(string Message, bool NeedsElevation = false);
 internal sealed record LinkedProfile(string FileName, JsonElement Profile);
 internal sealed record NamedPreset(Guid Id, string Name, JsonElement Profile);
@@ -25,11 +26,14 @@ internal sealed record DesktopPreferences(string GKey, Dictionary<string, Shortc
     private static readonly string PresetPathname = Path.Combine(Path.GetDirectoryName(Pathname)!, "presets.json");
     private sealed record PresetLibrary(List<NamedPreset> Presets, Dictionary<string, Guid> PresetLinks);
 
+    private bool PresetsUnavailable { get; init; }
+
     public static DesktopPreferences Load()
     {
         var settings = ReadDesktop();
         var library = LoadPresetLibrary(PresetPathname, settings);
-        return settings with { Presets = library.Presets, PresetLinks = library.PresetLinks };
+        return settings with { Presets = library?.Presets ?? [], PresetLinks = library?.PresetLinks ?? new(StringComparer.OrdinalIgnoreCase),
+            PresetsUnavailable = library is null };
     }
 
     private static DesktopPreferences ReadDesktop()
@@ -43,6 +47,10 @@ internal sealed record DesktopPreferences(string GKey, Dictionary<string, Shortc
                     if (shortcut is null || shortcut.Key is 0 or > 254 || shortcut.Modifiers is 0 or > 15 ||
                         string.IsNullOrWhiteSpace(shortcut.Caption))
                         settings.Shortcuts.Remove(name);
+                if (settings.LinkedProfiles is { } legacy)
+                    foreach (var (path, link) in legacy.ToArray())
+                        if (link is null || link.Profile.ValueKind != JsonValueKind.Object)
+                            legacy.Remove(path);
                 return settings with { GKey = settings.GKey == "Toggle refresh rate indicator" ? "Info on screen" : settings.GKey };
             }
         }
@@ -50,13 +58,13 @@ internal sealed record DesktopPreferences(string GKey, Dictionary<string, Shortc
         return new("Off", new(), "Two columns");
     }
 
-    private static PresetLibrary LoadPresetLibrary(string pathname, DesktopPreferences settings)
+    private static PresetLibrary? LoadPresetLibrary(string pathname, DesktopPreferences settings)
     {
         PresetLibrary? saved;
         try { saved = ReadPresetLibrary(pathname); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            return new([], new(StringComparer.OrdinalIgnoreCase));
+            return null;
         }
 
         var presets = (saved?.Presets ?? settings.Presets ?? []).Where(preset => preset is not null && preset.Id != Guid.Empty &&
@@ -127,6 +135,8 @@ internal sealed record DesktopPreferences(string GKey, Dictionary<string, Shortc
 
     public void SavePresets()
     {
+        if (PresetsUnavailable)
+            throw new InvalidDataException("Could not load your presets. Reopen the app before saving to keep the existing file intact.");
         ReadPresetLibrary(PresetPathname);
         WriteFile(PresetPathname, new PresetLibrary(Presets ?? [], PresetLinks ?? new(StringComparer.OrdinalIgnoreCase)));
     }
@@ -260,33 +270,43 @@ internal static partial class DesktopSettings
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
     }
 
-    public static IReadOnlyList<(IntPtr Handle, string Name)> OpenWindows(IntPtr own)
+    public static IReadOnlyList<OpenWindow> OpenWindows()
     {
-        var windows = new List<(IntPtr, string)>();
+        var windows = new List<OpenWindow>();
         var caption = new StringBuilder(256);
         var className = new StringBuilder(256);
         var shell = GetShellWindow();
         EnumWindows((window, _) =>
         {
-            if (window != own && window != shell && WindowOwner(window) != Environment.ProcessId &&
+            var owner = WindowOwner(window);
+            if (window != shell && owner != 0 && owner != Environment.ProcessId &&
                 GetClassName(window, className, className.Capacity) != 0 &&
                 className.ToString() is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") &&
                 (GetWindowLongW(window, -20) & 0x80) == 0 && IsWindowVisible(window) && GetWindow(window, 4) == IntPtr.Zero &&
                 !IsCloaked(window) && GetWindowText(window, caption, caption.Capacity) > 0)
-                windows.Add((window, caption.ToString()));
+                windows.Add(new(window, owner, caption.ToString()));
             return true;
         }, IntPtr.Zero);
         return windows;
     }
 
+    private static (IntPtr Handle, uint Owner, string? Path) foreground;
+
     public static string? ForegroundApplication()
     {
-        return ApplicationPath(GetForegroundWindow());
+        var handle = GetForegroundWindow();
+        var owner = WindowOwner(handle);
+        if (foreground.Handle != handle || foreground.Owner != owner || foreground.Path is null)
+            foreground = (handle, owner, ProcessPath(owner));
+        return foreground.Path;
     }
 
-    internal static string? ApplicationPath(IntPtr window)
+    internal static string? ApplicationPath(OpenWindow window) =>
+        window.Owner != 0 && WindowOwner(window.Handle) == window.Owner ? ProcessPath(window.Owner) : null;
+
+    private static string? ProcessPath(uint processId)
     {
-        if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out var processId) == 0 || processId == Environment.ProcessId)
+        if (processId == 0 || processId == Environment.ProcessId)
             return null;
         using var process = OpenProcess(QueryLimitedInformation, false, processId);
         if (process.IsInvalid)

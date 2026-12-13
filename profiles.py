@@ -3,7 +3,7 @@ import time
 from pathlib import Path
 
 from advanced import HDR_PRESETS, SDR_PRESETS, picture_mode_directory, preset_defaults
-from controls import LIMITS, decode, require_target_display, write_report
+from controls import LIMITS, decode, require_target_display, validate, with_exclusive_guides, write_report
 from msi_usb import CATALOG, feature_exchange, query, settings_report
 
 
@@ -59,16 +59,15 @@ def saved_picture_profile(field, mode):
     except FileNotFoundError:
         return None
     stored_field, stored_mode, _ = mode_parts(profile)
-    if (stored_field, stored_mode) != (field, mode):
+    if profile["format"] != "monitor-mode-v1" or (stored_field, stored_mode) != (field, mode):
         raise ValueError("The local picture preset is stored under a different mode.")
     return profile
 
 
 def mode_profile(field, values):
-    profile = dict(format="monitor-mode-v1", mode={field: values[field]},
-                   settings={key: value for key in MODE_FIELDS
-                             if (value := values.get(key)) is not None and LIMITS[key][0] <= value <= LIMITS[key][1]})
-    return profile
+    return dict(format="monitor-mode-v1", mode={field: values[field]},
+                settings={key: value for key in MODE_FIELDS
+                          if (value := values.get(key)) is not None and LIMITS[key][0] <= value <= LIMITS[key][1]})
 
 
 def named_preset(field, current):
@@ -83,6 +82,12 @@ def named_preset(field, current):
     return preset
 
 
+def supported_mode(field, mode):
+    return type(mode) is int and 0 <= mode < len(PICTURE_MODES.get(field, ())) and (
+        field != "CreatorMode" or mode in CREATOR_SLOTS
+    )
+
+
 def mode_parts(profile):
     if not isinstance(profile, dict) or profile.get("format") not in ("monitor-mode-v1", "monitor-preset-v1"):
         raise ValueError("Expected a saved monitor mode.")
@@ -90,18 +95,17 @@ def mode_parts(profile):
     if not isinstance(part, dict) or len(part) != 1:
         raise ValueError("The profile requires one SDR or HDR mode selector.")
     (field, mode), = part.items()
-    if (type(mode) is not int or not 0 <= mode < len(PICTURE_MODES.get(field, ()))
-            or field == "CreatorMode" and mode not in CREATOR_SLOTS):
+    if not supported_mode(field, mode):
         raise ValueError("Unsupported monitor mode in profile.")
     values = profile.get("settings")
     if not isinstance(values, dict) or not values:
         raise ValueError("The profile has no saved monitor settings.")
     named = profile["format"] == "monitor-preset-v1"
     fields = PRESET_FIELDS if named else MODE_FIELDS
-    for key, value in values.items():
-        low, high = LIMITS.get(key, (0, -1))
-        if key not in fields or key == "DisplayHDR" and field != "HDRMode" or type(value) is not int or not low <= value <= high:
+    for key in values:
+        if key not in fields or key == "DisplayHDR" and field != "HDRMode":
             raise ValueError(f"Invalid saved value for {key}.")
+    validate(values)
     return field, mode, values
 
 
@@ -118,8 +122,7 @@ def select_picture_mode(handle, selection):
     if not isinstance(selection, dict) or len(selection) != 1:
         raise ValueError("Choose one picture mode.")
     (field, mode), = selection.items()
-    names = PICTURE_MODES.get(field, ())
-    if type(mode) is not int or not 0 <= mode < len(names) or field == "CreatorMode" and mode not in CREATOR_SLOTS:
+    if not supported_mode(field, mode):
         raise ValueError("Unsupported picture mode.")
     require_target_display()
     if mode_field(handle) != field:
@@ -129,12 +132,12 @@ def select_picture_mode(handle, selection):
     active = current[field]
     if active == mode:
         return current
-    if active is None or not 0 <= active < len(names):
+    if active is None or not 0 <= active < len(PICTURE_MODES[field]):
         raise OSError("The monitor did not report its current picture mode.")
 
     saved = saved_picture_profile(field, mode)
     if saved is None:
-        values = {key: value for key, value in preset_defaults(names[mode]).items() if key != field}
+        values = {key: value for key, value in preset_defaults(PICTURE_MODES[field][mode]).items() if key != field}
     else:
         values = saved["settings"]
 
@@ -143,7 +146,7 @@ def select_picture_mode(handle, selection):
 
 def save_outgoing_mode(field, current):
     active = current[field]
-    if active not in (CREATOR_SLOTS if field == "CreatorMode" else range(len(HDR_PRESETS))):
+    if not supported_mode(field, active):
         return
     directory = picture_mode_directory()
     profile = mode_profile(field, current)
@@ -157,8 +160,6 @@ def save_outgoing_mode(field, current):
 
 def apply_mode_values(handle, field, mode, values, before, fields=MODE_FIELDS):
     current = decode(before)
-    if current[field] == mode and all(current[key] == value for key, value in values.items()):
-        return current
     if current[field] != mode:
         save_outgoing_mode(field, current)
         time.sleep(0.2)
@@ -174,7 +175,8 @@ def apply_mode_values(handle, field, mode, values, before, fields=MODE_FIELDS):
                  (field != "HDRMode" or key not in ("Contrast", "ColorTemp",
                                                    "ColorTempCusR", "ColorTempCusG", "ColorTempCusB")
                   or current["Contrast" if key == "Contrast" else "ColorTemp"] is not None)}
-    if not requested:
+    requested = with_exclusive_guides(requested, current)
+    if all(current[key] == value for key, value in requested.items()):
         return current
     time.sleep(0.2)
     feature_exchange(handle, write_report(before, requested))

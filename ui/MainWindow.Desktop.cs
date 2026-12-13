@@ -18,6 +18,7 @@ public partial class MainWindow
     private readonly Dictionary<int, string> registeredShortcuts = new();
     private readonly DispatcherTimer gKeyTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer appLinkTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private bool recordingShortcut;
     private bool readingGKey;
     private bool gKeyWasPressed;
     private bool applyingWindowLayout;
@@ -44,15 +45,19 @@ public partial class MainWindow
 
     private async Task PollGKey()
     {
-        if (!IsOnline || running || firmwareBusy || readingGKey || preferences.GKey == "Off")
+        if (closed || exiting || !IsOnline || running || firmwareBusy || readingGKey || preferences.GKey == "Off")
             return;
         readingGKey = true;
         try
         {
+            var action = preferences.GKey;
+            var binding = preferences.GKeyBinding;
             var reply = await monitorClient.SendAsync(new(GKey: true));
-            if (reply.Pressed && !gKeyWasPressed && !exiting && !closed)
-                await RunGKeyAsync();
+            bool pressed = reply.Pressed && !gKeyWasPressed;
             gKeyWasPressed = reply.Pressed;
+            if (pressed && !closed && !exiting && !firmwareBusy && !running && IsOnline &&
+                action == preferences.GKey && binding == preferences.GKeyBinding)
+                await RunGKeyAsync();
         }
         catch (Exception error) when (error is IOException or Win32Exception or InvalidOperationException or System.Text.Json.JsonException)
         {
@@ -116,25 +121,29 @@ public partial class MainWindow
             var row = Row(keyboard, action, subtitle: current is not null && !registeredShortcuts.ContainsKey(id)
                 ? "This shortcut is already in use. Choose a different combination." : null);
             var buttons = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, Orientation = Orientation.Horizontal };
-            var edit = ActionButton(current?.Caption ?? "Set shortcut", () => { });
+            var edit = ActionButton(current?.Caption ?? "Set shortcut");
             var clear = ActionButton("Clear", () => ChangeShortcut(id, action, null));
             clear.IsEnabled = current is not null;
             clear.Margin = new Thickness(8, 0, 0, 0);
-            bool recording = false;
-            edit.Click += (_, _) => { recording = true; edit.Content = "Press shortcut…"; edit.Focus(); };
-            edit.LostKeyboardFocus += (_, _) => { recording = false; edit.Content = current?.Caption ?? "Set shortcut"; };
+            void EndRecording()
+            {
+                recordingShortcut = false;
+                edit.Content = current?.Caption ?? "Set shortcut";
+            }
+            edit.Click += (_, _) => { edit.Focus(); recordingShortcut = true; edit.Content = "Press shortcut…"; };
+            edit.LostKeyboardFocus += (_, _) => EndRecording();
             edit.PreviewKeyDown += (_, e) =>
             {
-                if (!recording)
+                if (!recordingShortcut)
                     return;
                 e.Handled = true;
                 if (e.Key == Key.Escape)
-                {
-                    recording = false;
-                    edit.Content = current?.Caption ?? "Set shortcut";
-                }
+                    EndRecording();
                 else if (DesktopSettings.ReadShortcut(e) is { } captured)
+                {
+                    EndRecording();
                     ChangeShortcut(id, action, captured);
+                }
             };
             AutomationProperties.SetName(edit, $"Keyboard shortcut for {action}");
             buttons.Children.Add(edit);
@@ -262,7 +271,7 @@ public partial class MainWindow
         AutomationProperties.SetName(slider, label);
         slider.ValueChanged += (_, _) =>
         {
-            number.Text = $"{slider.Value:0}{unit}";
+            number.Text = $"{Math.Round(slider.Value)}{unit}";
             if (!slider.IsMouseCaptureWithin)
                 Commit();
         };
@@ -273,7 +282,7 @@ public partial class MainWindow
 
         void Commit()
         {
-            var next = (uint)slider.Value;
+            var next = (uint)Math.Round(slider.Value);
             if (next != current)
                 ExecuteWindows(() => { set(next); current = next; });
         }
@@ -305,7 +314,7 @@ public partial class MainWindow
         body.Children.Add(tiles);
         var buttons = new Dictionary<string, Button>();
         var assignments = new IntPtr[presets.Values.Max(zones => zones.Length)];
-        (IntPtr Handle, string Name)[] windows = [];
+        IReadOnlyList<OpenWindow> windows = [];
         int selectedZone = 0;
         var zoneButtons = new List<Button>();
         bool updatingPicker = false;
@@ -333,18 +342,18 @@ public partial class MainWindow
         placementFeedback.Visibility = Visibility.Collapsed;
         AutomationProperties.SetLiveSetting(placementFeedback, AutomationLiveSetting.Polite);
         body.Children.Add(placementFeedback);
-        var clear = ActionButton("Clear assignments", () => Array.Clear(assignments));
-        var apply = new Button { Content = "Apply layout", VerticalAlignment = VerticalAlignment.Center };
+        var clear = ActionButton("Clear assignments");
+        var apply = ActionButton("Apply layout");
         var library = ReadLayoutLibrary();
-        var saveLayout = new Button { Content = "Save layout…" };
-        var loadLayout = new Button { Content = "Load" };
-        var deleteLayout = new Button { Content = "Delete…" };
-        var fill = new Button { Content = "Fill empty zones" };
-        fill.Click += (_, _) => FillEmptyZones();
+        var saveLayout = ActionButton("Save layout…");
+        var loadLayout = ActionButton("Load");
+        var deleteLayout = ActionButton("Delete…");
+        var fill = ActionButton("Fill empty zones");
         fill.ToolTip = "Suggest open windows on this display first, putting the frontmost ones in larger zones.";
         var refresh = ActionButton("Refresh windows", UpdateWindows);
         apply.Click += async (_, _) => await ApplyLayout();
-        clear.Click += (_, _) => UpdateAssignments();
+        clear.Click += (_, _) => { Array.Clear(assignments); UpdateAssignments(); };
+        fill.Click += (_, _) => FillEmptyZones();
         saveLayout.Click += (_, _) => SaveLayout();
         loadLayout.Click += (_, _) => LoadLayout();
         deleteLayout.Click += (_, _) => DeleteLayout();
@@ -420,7 +429,7 @@ public partial class MainWindow
         {
             if (target.SelectedIndex < 0) return;
             var handles = assignments.Take(presets[shape].Length).ToArray();
-            var apps = handles.Select(handle => handle == IntPtr.Zero ? null : DesktopSettings.ApplicationPath(handle)).ToArray();
+            var apps = handles.Select(handle => DesktopSettings.ApplicationPath(windows.FirstOrDefault(item => item.Handle == handle))).ToArray();
             if (handles.Where((handle, index) => handle != IntPtr.Zero && apps[index] == null).Any())
             {
                 Report("One of the assigned apps is unavailable. Refresh windows and choose it again.", true);
@@ -439,7 +448,7 @@ public partial class MainWindow
         void LoadLayout()
         {
             if (savedPicker.SelectedItem is not string name || !library.TryGetValue(name, out var saved)) return;
-            windows = DesktopSettings.OpenWindows(window).ToArray();
+            windows = DesktopSettings.OpenWindows();
             shape = saved.Shape;
             selectedZone = 0;
             Array.Clear(assignments);
@@ -479,7 +488,7 @@ public partial class MainWindow
             try
             {
                 var display = displays[target.SelectedIndex];
-                var results = await PlaceLayoutAsync(selected, shape, display);
+                var results = await PlaceLayoutAsync(selected, shape, display, windows);
                 var details = results.Select((reason, index) => (reason, index)).Where(result => result.reason is not null)
                     .Select(result => $"Zone {result.index + 1} · {windows.FirstOrDefault(item => item.Handle == selected[result.index]).Name ?? "Window"}\n{result.reason!.Message}")
                     .ToArray();
@@ -525,10 +534,16 @@ public partial class MainWindow
 
         void UpdateWindows()
         {
-            windows = DesktopSettings.OpenWindows(window).ToArray();
+            var refreshed = DesktopSettings.OpenWindows();
             for (int zone = 0; zone < assignments.Length; zone++)
-                if (!windows.Any(item => item.Handle == assignments[zone]))
+            {
+                var handle = assignments[zone];
+                if (handle == IntPtr.Zero) continue;
+                var owner = windows.FirstOrDefault(item => item.Handle == handle).Owner;
+                if (!refreshed.Any(item => item.Handle == handle && item.Owner == owner))
                     assignments[zone] = IntPtr.Zero;
+            }
+            windows = refreshed;
             BuildPreview();
         }
 
@@ -616,14 +631,14 @@ public partial class MainWindow
         public override string ToString() => Name;
     }
 
-    private async Task<WindowPlacementIssue?[]> PlaceLayoutAsync(IntPtr[] windows, string shape, Forms.Screen display)
+    private async Task<WindowPlacementIssue?[]> PlaceLayoutAsync(IntPtr[] windows, string shape, Forms.Screen display, IReadOnlyList<OpenWindow> open)
     {
         if (applyingWindowLayout)
             throw new InvalidOperationException("A window layout is already being applied.");
         applyingWindowLayout = true;
         try
         {
-            var owners = windows.Select(DesktopSettings.WindowOwner).ToArray();
+            var owners = windows.Select(handle => open.FirstOrDefault(item => item.Handle == handle).Owner).ToArray();
             var issues = await DesktopSettings.ArrangeAsync(windows, shape, display, owners);
             if (issues.Any(issue => issue?.NeedsElevation == true))
             {

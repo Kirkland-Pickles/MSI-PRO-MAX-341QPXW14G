@@ -92,7 +92,7 @@ def finish(operation, timeout_ms):
         raise TimeoutError("MSI control report timed out.")
     count, error = operation.GetOverlappedResult(True)
     if error:
-        raise OSError(error, "MSI control report failed.")
+        raise c.WinError(error)
     return count
 
 

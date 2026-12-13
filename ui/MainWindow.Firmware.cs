@@ -25,8 +25,6 @@ public partial class MainWindow
 
     private void RenderFirmware()
     {
-        if (!IsOnline)
-            ConnectionCard();
         var installed = Card("Installed version");
         var version = Text(string.IsNullOrEmpty(firmware) ? "Unavailable" : firmware, 28, weight: FontWeights.SemiBold);
         version.Margin = new Thickness(18, 0, 18, 12);
@@ -82,16 +80,17 @@ public partial class MainWindow
     {
         if (!IsOnline || firmwareBusy || firmwareFile is null || closed || exiting)
             return;
-        if (running || drafts.Count > 0)
+        if (running || readingGKey || drafts.Count > 0)
         {
             Report("Wait for the current monitor operation to finish.", true);
             return;
         }
-        if (program && (programmerDirectory is null || firmwareImage?.Matches != true ||
+        var inspected = firmwareImage;
+        if (program && (programmerDirectory is null || inspected?.Matches != true ||
             MessageBox.Show(this, "Install the selected firmware on the PRO MAX 341QPXW14G? Keep the monitor powered and connected until it finishes.",
                 "Install monitor firmware", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK))
             return;
-        if (running || !IsOnline)
+        if (running || readingGKey || drafts.Count > 0 || !IsOnline || closed || exiting || firmwareImage != inspected)
         {
             Report("The monitor connection changed. Check the connection before installing.", true);
             return;
@@ -114,7 +113,7 @@ public partial class MainWindow
                 start.ArgumentList.Add("--program");
                 start.ArgumentList.Add(programmerDirectory!);
                 start.ArgumentList.Add("--sha256");
-                start.ArgumentList.Add(firmwareImage!.Hash);
+                start.ArgumentList.Add(inspected!.Hash);
             }
             else
                 start.ArgumentList.Add("--probe");
@@ -136,13 +135,15 @@ public partial class MainWindow
                 await process.WaitForExitAsync();
                 if (process.ExitCode is not (0 or 2))
                     throw new IOException((await error).Trim());
-                firmwareImage = JsonSerializer.Deserialize<FirmwareImage>(output, new JsonSerializerOptions(JsonSerializerDefaults.Web))
-                    ?? throw new IOException("The firmware worker returned no image information.");
+                var image = JsonSerializer.Deserialize<FirmwareImage>(output, JsonSerializerOptions.Web);
+                if (image is not { Hash.Length: 64 } || !image.Hash.All(char.IsAsciiHexDigit))
+                    throw new IOException("The firmware worker did not return a valid image hash.");
+                firmwareImage = image;
                 failed = !firmwareImage.Matches;
                 message = failed ? "The firmware image targets a different monitor." : "Image model matches the connected monitor.";
             }
         }
-        catch (Exception error) when (error is IOException or Win32Exception or InvalidOperationException or JsonException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or Win32Exception or InvalidOperationException or JsonException)
         {
             failed = true;
             message = string.IsNullOrWhiteSpace(error.Message) ? "The firmware worker exited without returning a result." : error.Message;

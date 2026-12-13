@@ -31,9 +31,9 @@ public partial class MainWindow
         return new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static IntPtr[] ResolveSavedWindows(SavedWindowLayout saved, IEnumerable<(IntPtr Handle, string Name)> windows)
+    private static IntPtr[] ResolveSavedWindows(SavedWindowLayout saved, IEnumerable<OpenWindow> windows)
     {
-        var candidates = windows.Select(item => (item.Handle, Path: DesktopSettings.ApplicationPath(item.Handle))).ToArray();
+        var candidates = windows.Select(item => (item.Handle, Path: DesktopSettings.ApplicationPath(item))).ToArray();
         var apps = saved.Shape == "Large right" && !saved.VendorOrder ? [saved.Apps[1], saved.Apps[2], saved.Apps[0]] : saved.Apps;
         var handles = new IntPtr[apps.Length];
         for (int i = 0; i < apps.Length; i++)

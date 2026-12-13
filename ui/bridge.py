@@ -51,10 +51,8 @@ def execute(request):
                 version = ""
         else:
             settings = apply(handle, changes, route=route, routes=routes)
-            if changes and "DisplayHDR" in changes:
-                hdr = True
         if hdr is None and action not in ("PanelProtect", "FactoryReset") and route is None and routes is None and (
-            changes is None or "InputSource" in changes
+            changes is None or "InputSource" in changes or "DisplayHDR" in changes
         ):
             try:
                 signal = query(handle, CATALOG["HDR"].encode("ascii"))
@@ -80,7 +78,7 @@ def respond(line):
     except TimeoutError as error:
         return {"connection": "unresponsive", "error": str(error)}
     except OSError as error:
-        state = "disconnected" if getattr(error, "winerror", None) in (2, 6, 1167) else None
+        state = "disconnected" if getattr(error, "winerror", None) in (2, 3, 6, 1167) else None
         return {"connection": state, "error": str(error)}
     except Exception as error:
         return {"error": str(error)}

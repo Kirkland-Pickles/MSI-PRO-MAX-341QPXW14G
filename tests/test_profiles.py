@@ -18,6 +18,7 @@ def report(**values):
 class SavedModeTests(unittest.TestCase):
     def setUp(self):
         local = tempfile.TemporaryDirectory()
+        self.directory = Path(local.name)
         self.addCleanup(local.cleanup)
         env = patch.dict("os.environ", {"LOCALAPPDATA": local.name})
         env.start()
@@ -31,11 +32,55 @@ class SavedModeTests(unittest.TestCase):
                                       "settings": {"Brightness": brightness}})
                 read.assert_not_called()
 
+    def test_conflicting_guides_rejected_before_mode_switch(self):
+        for kind in ("monitor-mode-v1", "monitor-preset-v1"):
+            profile = {"format": kind, "mode": {"CreatorMode": 8},
+                       "settings": {"GoldenRatio": 1, "LayoutGrids": 2}}
+            with self.subTest(kind=kind), patch("profiles.require_target_display") as probe, \
+                 patch("profiles.feature_exchange") as write:
+                with self.assertRaisesRegex(ValueError, "composition guide"):
+                    apply_mode(None, profile)
+                probe.assert_not_called()
+                write.assert_not_called()
+
+    def test_partial_profile_replaces_existing_guide_in_one_write(self):
+        before = report(CreatorMode=1, GoldenRatio=2, LayoutGrids=0)
+        after = report(CreatorMode=1, GoldenRatio=0, LayoutGrids=3)
+        profile = {"format": "monitor-mode-v1", "mode": {"CreatorMode": 1}, "settings": {"LayoutGrids": 3}}
+        with patch("profiles.require_target_display"), patch("profiles.query", return_value="000"), \
+             patch("profiles.settings_report", side_effect=[before, after]), patch("profiles.time.sleep"), \
+             patch("profiles.feature_exchange") as write:
+            apply_mode(None, profile)
+        write.assert_called_once()
+        requested = decode(write.call_args.args[1])
+        self.assertEqual((requested["GoldenRatio"], requested["LayoutGrids"]), (0, 3))
+
+    def test_switch_skips_redundant_write_when_target_already_matches(self):
+        before = report(CreatorMode=1, Brightness=80)
+        after = report(CreatorMode=8, Brightness=20)
+        profile = {"format": "monitor-preset-v1", "mode": {"CreatorMode": 8}, "settings": {"Brightness": 20}}
+        with patch("profiles.require_target_display"), patch("profiles.query", return_value="000"), \
+             patch("profiles.settings_report", side_effect=[before, after]), patch("profiles.time.sleep"), \
+             patch("profiles.feature_exchange") as write:
+            self.assertEqual(apply_mode(None, profile)["Brightness"], 20)
+        write.assert_called_once()
+        self.assertEqual(decode(write.call_args.args[1])["CreatorMode"], 8)
+
+    def test_picture_cache_rejects_named_preset_with_audio(self):
+        directory = self.directory
+        profile = {"format": "monitor-preset-v1", "mode": {"CreatorMode": 8}, "settings": {"AudioVolume": 100}}
+        (directory / "CreatorMode-8.json").write_text(json.dumps(profile), encoding="utf-8")
+        with patch("profiles.picture_mode_directory", return_value=directory), patch("profiles.require_target_display"), \
+             patch("profiles.query", return_value="000"), patch("profiles.settings_report", return_value=report(CreatorMode=1)), \
+             patch("profiles.feature_exchange") as write, self.assertRaises(ValueError):
+            select_picture_mode(None, {"CreatorMode": 8})
+        write.assert_not_called()
+
     def test_named_switch_preserves_outgoing_mode(self):
         native = report(CreatorMode=1, Brightness=31)
         srgb = report(CreatorMode=8, Brightness=20)
         default = report(CreatorMode=1, Brightness=75)
-        with patch("profiles.require_target_display"), patch("profiles.query", return_value="000"), patch("profiles.time.sleep"), patch("profiles.feature_exchange"), patch("profiles.settings_report", side_effect=[native, srgb, srgb, srgb, default, native]):
+        with patch("profiles.require_target_display"), patch("profiles.query", return_value="000"), patch("profiles.time.sleep"), patch("profiles.feature_exchange"), patch("profiles.settings_report", side_effect=[native, srgb, srgb, default, native]):
             apply_mode(None, {"format": "monitor-preset-v1", "mode": {"CreatorMode": 8}, "settings": {"Brightness": 20}})
             self.assertEqual(select_picture_mode(None, {"CreatorMode": 1})["Brightness"], 31)
 

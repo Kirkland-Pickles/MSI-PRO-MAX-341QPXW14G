@@ -69,6 +69,8 @@ public partial class MainWindow : Window
         Deactivated += (_, _) => MaskSerial();
         PreviewKeyDown += (_, e) =>
         {
+            if (recordingShortcut)
+                return;
             if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
             {
                 Search.Focus();
@@ -238,8 +240,17 @@ public partial class MainWindow : Window
 
     private void ShowConnection(string state)
     {
-        if (state == "connected" && !IsOnline)
+        if (state != "connected")
+        {
+            snapshot = null;
+            firmware = null;
+            firmwareImage = null;
+            FirmwareInSidebar.Text = "—";
+            kvmDrafts.Clear();
+            gKeyWasPressed = false;
+            MaskSerial();
             ResetLinkedProfile();
+        }
         connectionState = state;
         Connection.Text = ConnectionSummary;
         Connection.ToolTip = ConnectionHelp;
@@ -368,6 +379,7 @@ public partial class MainWindow : Window
         if (PictureModePending || firmwareBusy || resettingMonitor)
         {
             SyncEditors();
+            quickAccess.Refresh(false);
             return;
         }
         drafts[key] = value;
@@ -390,7 +402,7 @@ public partial class MainWindow : Window
 
     private async void Enqueue(MonitorRequest request)
     {
-        if (firmwareBusy || resettingMonitor && !request.IsRefresh)
+        if (closed || firmwareBusy || resettingMonitor && !request.IsRefresh)
             return;
         if (request is { PresetLabel: null, Changes.Count: 1 } && requests.Count > 0 &&
             requests.Last() is { PresetLabel: null, Changes: { Count: 1 } last } && last.ContainsKey(request.Changes.Keys.First()))
@@ -412,46 +424,15 @@ public partial class MainWindow : Window
                 next.PresetLabel is { } label ? $"Applying {label}…" :
                 next.HdrCurve is not null ? "Sending HDR curve…" :
                 next.PictureMode is not null ? "Switching picture mode…" : "Saving to monitor…");
-            if (next.PictureMode is not null)
+            if (next.SwitchesMode)
                 SyncEditors();
             try
             {
-                var previous = snapshot;
-                var previousFirmware = firmware;
-                var needsReconnect = !IsOnline;
-                snapshot = await monitorClient.SendAsync(next);
+                var received = await monitorClient.SendAsync(next);
                 applied = true;
-                if (snapshot.Hdr is null && previous?.Curve is not null &&
-                    snapshot.Values.GetValueOrDefault("DisplayHDR") == previous.Values.GetValueOrDefault("DisplayHDR") &&
-                    snapshot.Values.GetValueOrDefault("HDRMode") == previous.Values.GetValueOrDefault("HDRMode"))
-                    snapshot = snapshot with { Curve = previous.Curve };
-                snapshot = snapshot with { Hdr = snapshot.Hdr ?? previous?.Hdr };
-                writing = null;
-                firmware = snapshot.Firmware ?? firmware;
-                FirmwareInSidebar.Text = string.IsNullOrEmpty(firmware) ? "—" : firmware;
-                ShowConnection("connected");
-                if (needsReconnect)
-                    ResetLinkedProfile();
-                var layoutChanged = needsReconnect || previous is null ||
-                    !previous.Availability.OrderBy(pair => pair.Key).SequenceEqual(snapshot.Availability.OrderBy(pair => pair.Key)) ||
-                    previous.Hdr != snapshot.Hdr || Settings.AvailabilityInputs.Any(key =>
-                        previous.Values.GetValueOrDefault(key) != snapshot.Values.GetValueOrDefault(key)) ||
-                    previous.Curve?.Kind != snapshot.Curve?.Kind ||
-                    snapshot.Curve is not null && previous.Values.GetValueOrDefault("HDRMode") != snapshot.Values.GetValueOrDefault("HDRMode") ||
-                    previous.Values.Any(pair => (pair.Value is null) != (snapshot.Values.GetValueOrDefault(pair.Key) is null));
-                if (next.ReadProfiles)
-                    SetProfileExport(snapshot.Profiles ?? throw new InvalidOperationException("The monitor worker returned no profiles."));
-                var pageChanged = page.Name == Settings.SavedSettingsPage && next.ReadProfiles ||
-                    page.Name == "Firmware" && previousFirmware != firmware ||
-                    page.Name == Settings.InputsPage &&
-                    ((previous?.Routes is null) != (snapshot.Routes is null));
-                if ((layoutChanged && page.Name != "Windows settings") || pageChanged)
-                    Render();
-                else
-                    SyncEditors();
-                quickAccess.Refresh(layoutChanged);
+                UpdateSnapshot(received, next);
                 if (next.CapturePreset is { } capture)
-                    SaveCapturedPreset(capture, snapshot.Preset ?? throw new InvalidOperationException("The monitor worker returned no preset."));
+                    SaveCapturedPreset(capture, received.Preset ?? throw new InvalidOperationException("The monitor worker returned no preset."));
                 else if (next.MonitorAction == "FactoryReset")
                 {
                     Report("Reset requested. Checking the monitor…");
@@ -465,28 +446,23 @@ public partial class MainWindow : Window
                         next.MonitorAction == "PanelProtect" ? "Panel Protect requested" :
                         next.MonitorAction is not null ? "Monitor action sent" : "Saved to monitor");
             }
-            catch (Exception error) when (error is MonitorConnectionException || next.IsRefresh)
+            catch (Exception error) when (!applied && (error is MonitorConnectionException || next.IsRefresh))
             {
-                writing = null;
-                var state = (error as MonitorConnectionException)?.State ?? "unresponsive";
-                if (connectionState != state)
-                {
-                    ShowConnection(state);
-                    drafts.Clear();
-                    requests.Clear();
-                    settle.Stop();
-                    Render();
-                    quickAccess.Refresh(true);
-                    FinishRefresh();
-                }
+                Disconnect(error);
                 Report("");
             }
             catch (Exception error)
             {
-                writing = null;
-                if (snapshot is not null)
+                if (!applied && IsOnline && (next.SwitchesMode || next.Changes is not null || next.Routes is not null))
+                {
+                    await RecoverMonitorState();
+                }
+                else
+                {
+                    writing = null;
                     SyncEditors();
-                quickAccess.Refresh(false);
+                    quickAccess.Refresh(false);
+                }
                 Report(error.Message, true);
                 closeWhenSaved = false;
                 exiting = false;
@@ -503,6 +479,75 @@ public partial class MainWindow : Window
         running = false;
         if (closeWhenSaved)
             Close();
+    }
+
+    private async Task RecoverMonitorState()
+    {
+        var refresh = new MonitorRequest();
+        try
+        {
+            var received = await monitorClient.SendAsync(refresh);
+            UpdateSnapshot(received, refresh);
+        }
+        catch (Exception error)
+        {
+            Disconnect(error);
+        }
+    }
+
+    private void Disconnect(Exception error)
+    {
+        writing = null;
+        drafts.Clear();
+        requests.Clear();
+        settle.Stop();
+        var state = (error as MonitorConnectionException)?.State ?? "unresponsive";
+        if (connectionState != state)
+        {
+            ShowConnection(state);
+            if (page.Name != "Windows settings" && Search.Text.Trim().Length == 0)
+                Render();
+            quickAccess.Refresh(true);
+        }
+        FinishRefresh();
+    }
+
+    private void UpdateSnapshot(MonitorSnapshot received, MonitorRequest next)
+    {
+        var previous = snapshot;
+        var previousFirmware = firmware;
+        snapshot = received;
+        if (previous is not null && received.Hdr is null && !next.IsRefresh &&
+            next.Changes?.ContainsKey("InputSource") != true && next.Changes?.ContainsKey("DisplayHDR") != true &&
+            next.MonitorAction is not ("FactoryReset" or "PIPDisplaySwap"))
+        {
+            var sameMode = received.Values.GetValueOrDefault("DisplayHDR") == previous.Values.GetValueOrDefault("DisplayHDR") &&
+                received.Values.GetValueOrDefault("HDRMode") == previous.Values.GetValueOrDefault("HDRMode");
+            snapshot = received with { Hdr = previous.Hdr, Curve = sameMode ? previous.Curve : null };
+        }
+        writing = null;
+        firmware = snapshot.Firmware ?? firmware;
+        FirmwareInSidebar.Text = string.IsNullOrEmpty(firmware) ? "—" : firmware;
+        ShowConnection("connected");
+        var layoutChanged = previous is null ||
+            previous.Availability.Count != snapshot.Availability.Count ||
+            previous.Availability.Any(pair => snapshot.Availability.GetValueOrDefault(pair.Key, -1) != pair.Value) ||
+            previous.Hdr != snapshot.Hdr || Settings.AvailabilityInputs.Any(key =>
+                previous.Values.GetValueOrDefault(key) != snapshot.Values.GetValueOrDefault(key)) ||
+            previous.Curve?.Kind != snapshot.Curve?.Kind ||
+            snapshot.Curve is not null && previous.Values.GetValueOrDefault("HDRMode") != snapshot.Values.GetValueOrDefault("HDRMode") ||
+            previous.Values.Any(pair => (pair.Value is null) != (snapshot.Values.GetValueOrDefault(pair.Key) is null));
+        if (next.ReadProfiles)
+            SetProfileExport(snapshot.Profiles ?? throw new InvalidOperationException("The monitor worker returned no profiles."));
+        var pageChanged = page.Name == Settings.SavedSettingsPage && (next.ReadProfiles || importProfiles is not null) ||
+            page.Name == "Firmware" && previousFirmware != firmware ||
+            page.Name == Settings.InputsPage &&
+            ((previous?.Routes is null) != (snapshot.Routes is null));
+        if (Search.Text.Trim().Length == 0 && ((layoutChanged && page.Name != "Windows settings") || pageChanged))
+            Render();
+        else
+            SyncEditors();
+        quickAccess.Refresh(layoutChanged);
     }
 
     private void SyncEditors()
@@ -529,17 +574,14 @@ public partial class MainWindow : Window
     {
         if (drafts.TryGetValue(key, out var draft))
             return draft;
-        foreach (var request in requests.Reverse())
-        {
-            if (request.Changes?.TryGetValue(key, out var queued) == true)
-                return queued;
-            if (request.PictureMode?.TryGetValue(key, out var mode) == true)
-                return mode;
-        }
-        if (writing?.Changes?.TryGetValue(key, out var sending) == true)
+        int? queued = null;
+        foreach (var request in requests)
+            if ((request.Changes ?? request.PictureMode)?.TryGetValue(key, out var value) == true)
+                queued = value;
+        if (queued.HasValue)
+            return queued;
+        if ((writing?.Changes ?? writing?.PictureMode)?.TryGetValue(key, out var sending) == true)
             return sending;
-        if (writing?.PictureMode?.TryGetValue(key, out var selecting) == true)
-            return selecting;
         return snapshot?.Values.GetValueOrDefault(key);
     }
 
@@ -626,6 +668,8 @@ public partial class MainWindow : Window
 
     private void ClearPageBody()
     {
+        recordingShortcut = false;
+        linkedActivityView = null;
         searchAnchors.Clear();
         PageBody.Children.Clear();
         updateEditors.Clear();
@@ -682,18 +726,9 @@ public partial class MainWindow : Window
         var card = Card("Monitor connection");
         card.Children.Add(DevicePreview.ConnectionPhoto());
         var row = Row(card, ConnectionSummary, subtitle: ConnectionHelp);
-        if (!IsOnline)
-        {
-            var retry = ActionButton("Check connection", RefreshConnection);
-            retry.HorizontalAlignment = HorizontalAlignment.Right;
-            Put(row, retry, 1);
-        }
-        else if (PresentValue("InputSource") is int input)
-        {
-            var source = Text(Settings.Value("InputSource", input), 13, "Muted");
-            source.HorizontalAlignment = HorizontalAlignment.Right;
-            Put(row, source, 1);
-        }
+        var retry = ActionButton("Check connection", RefreshConnection);
+        retry.HorizontalAlignment = HorizontalAlignment.Right;
+        Put(row, retry, 1);
     }
 
     private void SearchResults(string term)
@@ -721,7 +756,7 @@ public partial class MainWindow : Window
             PageBody.Children.Add(Text("No settings match your search.", 14, "Muted"));
     }
 
-    private bool PictureModePending => writing?.PictureMode is not null || requests.Any(request => request.PictureMode is not null);
+    private bool PictureModePending => writing?.SwitchesMode == true || requests.Any(request => request.SwitchesMode);
 
     private void RenderPictureMode()
     {
@@ -858,8 +893,16 @@ public partial class MainWindow : Window
         if (title == "Navi Key")
         {
             var row = Row(card, "Defaults", subtitle: "Restore the monitor’s factory mappings for the four joystick directions.");
-            var reset = ActionButton("Restore defaults", () => Enqueue(new(new()
-                { ["NaviKeyUp"] = 2, ["NaviKeyDown"] = 1, ["NavKeyLeft"] = 9, ["NavKeyRight"] = 3 })));
+            var reset = ActionButton("Restore defaults", () =>
+            {
+                if (firmwareBusy || resettingMonitor || PictureModePending)
+                    return;
+                foreach (var key in visible)
+                    drafts.Remove(key);
+                Flush();
+                Enqueue(new(new() { ["NaviKeyUp"] = 2, ["NaviKeyDown"] = 1, ["NavKeyLeft"] = 9, ["NavKeyRight"] = 3 }));
+                SyncEditors();
+            });
             reset.HorizontalAlignment = HorizontalAlignment.Right;
             reset.IsEnabled = IsOnline && visible.Length == 4 && visible.All(key => snapshot?.Values.GetValueOrDefault(key) is not null);
             Put(row, reset, 1);
@@ -946,7 +989,7 @@ public partial class MainWindow : Window
                 if (!slider.IsMouseCaptureWithin)
                     Stage(key, chosen);
             };
-            slider.LostMouseCapture += (_, _) => Stage(key, (int)slider.Value);
+            slider.LostMouseCapture += (_, _) => Stage(key, (int)Math.Round(slider.Value));
             editors[key] = next =>
             {
                 if (!slider.IsMouseCaptureWithin && next is int verified)
@@ -1194,7 +1237,8 @@ public partial class MainWindow : Window
         else
             name.Margin = new Thickness(0, 0, 14, 0);
         Put(row, name, 0);
-        searchAnchors[label] = row;
+        if (!compact)
+            searchAnchors[label] = row;
         card.Children.Add(new Border { BorderBrush = Brush("Border"),
             BorderThickness = new Thickness(0, compact && card.Children.Count == 0 ? 0 : 1, 0, 0), Child = row });
         return row;
@@ -1213,7 +1257,7 @@ public partial class MainWindow : Window
         grid.Children.Add(element);
     }
 
-    private ComboBox Choose(string label, string[] options, int selected)
+    private static ComboBox Choose(string label, string[] options, int selected)
     {
         var choice = new ComboBox { MinWidth = 136, ItemsSource = options, SelectedIndex = selected,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
@@ -1221,10 +1265,11 @@ public partial class MainWindow : Window
         return choice;
     }
 
-    private Button ActionButton(object content, Action click)
+    private static Button ActionButton(object content, Action? click = null)
     {
         var button = new Button { Content = content, VerticalAlignment = VerticalAlignment.Center };
-        button.Click += (_, _) => click();
+        if (click is not null)
+            button.Click += (_, _) => click();
         return button;
     }
 

@@ -4,12 +4,28 @@ from contextlib import nullcontext
 from pathlib import Path
 import runpy
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from msi_usb import MonitorConnectionError
+from msi_usb import MonitorConnectionError, finish
+from ui import bridge
 
 
 class BridgeTests(unittest.TestCase):
+    def test_usb_removed_during_report(self):
+        operation = Mock()
+        operation.GetOverlappedResult.return_value = (0, 1167)
+        with patch("msi_usb.win.WaitForSingleObject", return_value=0), \
+             patch.object(bridge, "execute", side_effect=lambda request: finish(operation, 100)):
+            result = bridge.respond("{}")
+        self.assertEqual(result["connection"], "disconnected")
+
+    def test_display_hdr_setting_does_not_imply_hdr_signal(self):
+        with patch.object(bridge, "open_monitor", return_value=nullcontext(object())), \
+             patch.object(bridge, "apply", return_value={}), patch.object(bridge, "query", return_value="000"), \
+             patch.object(bridge, "behavior_report"), patch.object(bridge, "availability", return_value={}):
+            result = bridge.execute({"changes": {"DisplayHDR": 1}})
+        self.assertIs(result["hdr"], False)
+
     def test_stream_keeps_serving_after_disconnect_and_malformed_request(self):
         script = Path(__file__).resolve().parents[1] / "ui" / "bridge.py"
         requests = io.StringIO('{"gKey":true}\nnot json\n{"gKey":true}\n')

@@ -57,8 +57,7 @@ public partial class MainWindow
         body.Children.Add(new ScrollViewer { Content = list, MaxHeight = 320, Margin = new Thickness(0, 10, 0, 12),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         string? selected = null;
-        var own = new WindowInteropHelper(this).Handle;
-        var paths = DesktopSettings.OpenWindows(own).Select(item => DesktopSettings.ApplicationPath(item.Handle))
+        var paths = DesktopSettings.OpenWindows().Select(DesktopSettings.ApplicationPath)
             .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase);
         foreach (var path in paths)
         {
