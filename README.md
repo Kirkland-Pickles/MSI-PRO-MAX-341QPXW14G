@@ -1,6 +1,6 @@
 # Open Monitor Control
 
-This is a Windows app to control the **MSI PRO MAX 341QPXW14G** locally over USB. It uses Windows’ built-in HID driver.
+A Windows app to control the **MSI PRO MAX 341QPXW14G** locally over USB. It uses Windows’ built-in HID driver.
 
 ## Getting started
 
