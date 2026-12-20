@@ -12,14 +12,6 @@ This is a Windows app to control the **MSI PRO MAX 341QPXW14G** locally over USB
 
 Everything that you can change from the monitor’s OSD, you can change from this app.
 
-## Current limits
-
-Tested and built specifically for the **341QPXW14G**. Other models can share its USB controller ID while using a different settings report.
-
-- HDR curve editing starts with MSI’s defaults or the last curve sent by this app. Reading the curve currently stored on the monitor is still open.
-- Preset switching and physical G Key activation need more live testing.
-- Firmware inspection checks a local image against the connected scaler revision. Flashing requires the signed Realtek programmer from MSI’s `CpIspTool` folder. Live flashing and recovery remain unverified.
-
 ## Build or use the protocol
 
 On Windows, install the .NET 10 SDK and Python 3.10 or later.
